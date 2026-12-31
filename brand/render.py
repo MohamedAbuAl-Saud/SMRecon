@@ -48,7 +48,7 @@ def main():
     out = root.parent / "assets"
     out.mkdir(exist_ok=True)
     scale = int(sys.argv[1]) if len(sys.argv) > 1 else 2
-    render(root / "banner.svg", out / "banner.png", 1280, 640, scale)
+    render(root / "banner.svg", out / "cover.png", 1280, 640, scale)
     render(root / "square.svg", out / "square.png", 1080, 1080, scale)
     render(root / "avatar.svg", out / "avatar.png", 512, 512, scale)
 
