@@ -162,9 +162,9 @@ brand/
 python3 brand/render.py
 ```
 
-بيطلع `assets/banner.png` بمقاس 2560x1280، و `assets/square.png` بمقاس 2160x2160، و `assets/avatar.png` بمقاس 1024x1024 (كلهم دقة 2x للشاشات الحديثة). لو عايز دقة 1x: `python3 brand/render.py 1`. ولو الـ Chrome مش في الـ PATH: `CHROME=/path/to/chrome python3 brand/render.py`.
+بيطلع `assets/cover.png` بمقاس 2560x1280، و `assets/square.png` بمقاس 2160x2160، و `assets/avatar.png` بمقاس 1024x1024 (كلهم دقة 2x للشاشات الحديثة). لو عايز دقة 1x: `python3 brand/render.py 1`. ولو الـ Chrome مش في الـ PATH: `CHROME=/path/to/chrome python3 brand/render.py`.
 
-الـ `banner.png` مربوط في أول الـ README، فأي تعديل في `banner.svg` بيظهر في الريبو بعد ما تشغّل `render.py` وترفع الصورة الجديدة.
+الـ `cover.png` مربوط في أول الـ README، فأي تعديل في `banner.svg` بيظهر في الريبو بعد ما تشغّل `render.py` وترفع الصورة الجديدة.
 
 ---
 
