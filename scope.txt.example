@@ -1,0 +1,12 @@
+# Authorization file. SMRecon refuses to run without it.
+# A plain name covers that name and every subdomain under it.
+# *.example.com covers subdomains only, not the bare name.
+# out-of-scope always wins, even against an in-scope wildcard.
+
+in-scope:
+  example.com
+  *.example.com
+
+out-of-scope:
+  admin.example.com
+  payments.example.com

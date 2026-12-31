@@ -18,7 +18,8 @@ SMRecon/
 ├── modules/
 │   ├── config.py           بيقرأ .env ويحوّل القيم لنوعها (رقم، قايمة، مسار)
 │   ├── console.py          الألوان والجداول والخطوات على الشاشة
-│   ├── scope.py            بيتأكد إن التارجت جوه المسموح قبل أي حاجة
+│   ├── scope.py            بيقرا ملف التفويض ويقرر مين جوه النطاق ومين برّه
+│   ├── limiter.py          حاكم المعدل: طلبات/ثانية + طلب واحد لكل host + تأخير
 │   ├── dnsclient.py        عميل DNS مكتوب من الصفر (بيبني الباكيت ويفكّه)
 │   ├── subdomains.py       المصادر الـ passive + الـ wordlist + كشف wildcard DNS
 │   ├── probe.py            HTTP + TLS + security headers + بصمة التقنيات
@@ -40,7 +41,7 @@ SMRecon/
 ## 2) الأداة بتمشي إزاي خطوة بخطوة
 
 1. **`smrecon.py`** بيقرأ `.env` عن طريق `config.py`، وبياخد التارجت من `-t` أو من `TARGET`.
-2. **`scope.py`** بيتأكد إن التارجت = الاسم المسموح أو subdomain منه. لو لأ، الأداة بتقف فورًا قبل أي اتصال بالشبكة.
+2. **`scope.py`** بيقرا `scope.txt` ويشوف التارجت جوه `in-scope:` ولا لأ، و`out-of-scope:` بيكسب دايمًا. لو الملف ناقص أو التارجت برّه، الأداة بتقف فورًا قبل أي اتصال بالشبكة. و`limiter.py` بيتظبط في نفس اللحظة، فكل طلب بعد كده بيعدي على الحاكم.
 3. **`dnsclient.py`** بيسأل سيرفرات الـ DNS اللي في `.env` ويجيب A, AAAA, CNAME, NS, MX, TXT, SOA.
 4. **`subdomains.py`** بيعمل حاجتين:
    - بيسأل مصادر الـ **passive** (شهادات SSL المسجلة، يعني أسماء ظهرت للعلن).
@@ -60,14 +61,18 @@ SMRecon/
 | المتغير | معناه | القيمة الافتراضية |
 | --- | --- | --- |
 | `TARGET` | التارجت الافتراضي لو مش بتبعته بـ `-t` | `example.com` |
-| `ALLOWED_TARGETS` | الأسماء المسموح باختبارها، مفصولة بفاصلة. أي تارجت برّاها بيترفض | `example.com` |
+| `SCOPE_FILE` | ملف التفويض: مين مسموح ومين ممنوع. الأداة مش بتشتغل من غيره | `scope.txt` |
+| `RATE_LIMIT` | أقصى عدد طلبات في الثانية على مستوى التشغيل كله | `15` |
+| `HOST_CONCURRENCY` | كام طلب في نفس الوقت لنفس الـ host | `1` |
+| `HOST_DELAY` | ثواني بين كل طلب والتاني لنفس الـ host | `0.15` |
+| `SLOW_FACTOR` | اللي `--slow` بيقسم عليه المعدل ويضاعف بيه التأخير | `4` |
 | `THREADS` | عدد العمليات المتوازية (DNS والـ ports) | `12` |
 | `TIMEOUT` | أقصى وقت لطلب HTTP أو DNS بالثواني | `6` |
 | `PORT_TIMEOUT` | أقصى وقت لمحاولة فتح بورت واحد | `1.5` |
 | `MAX_BODY_BYTES` | أقصى حجم HTML بيقراه عشان يجيب العنوان والتقنيات | `200000` |
 | `MAX_REDIRECTS` | أقصى عدد تحويلات يتبعها | `5` |
 | `MAX_PROBE_HOSTS` | أقصى عدد hosts بيتفحص في مرحلة الـ HTTP | `25` |
-| `USER_AGENT` | الاسم اللي الأداة بتعرّف بيه نفسها في الطلبات | `SMRecon/2.2.0 (+authorized-testing)` |
+| `USER_AGENT` | الاسم اللي الأداة بتعرّف بيه نفسها في الطلبات | `SMRecon/2.3.0 (+authorized-testing)` |
 | `DNS_SERVERS` | سيرفرات DNS، مفصولة بفاصلة | `1.1.1.1,8.8.8.8` |
 | `PASSIVE_SOURCES` | مصادر الـ passive: `crt.sh`, `certspotter`, `hackertarget` | التلاتة |
 | `WORDLIST` | مسار قايمة الأسماء | `wordlists/subdomains.txt` |
@@ -124,7 +129,8 @@ SMRecon/
 | `crt.sh` بيقول unavailable | crt.sh نفسه بيقع كتير (502 أو timeout). الأداة بتكمل بالمصادر التانية عادي |
 | `no real subdomain outside the wildcard` | الدومين عليه wildcard DNS، فكل الأسماء بترد. ده طبيعي على استضافات زي Vercel |
 | الألوان مش ظاهرة على Windows | استخدم `--color always`، أو شغّلها في Windows Terminal |
-| `target ... is outside the authorized scope` | ضيف الاسم في `ALLOWED_TARGETS` في `.env` — ده الحاجز الأخلاقي، مش عطل |
+| `... is not in the authorized scope` | ضيف الاسم تحت `in-scope:` في `scope.txt` — ده الحاجز الأخلاقي، مش عطل |
+| `scope file not found` | `cp scope.txt.example scope.txt` واكتب الأسماء المسموحة |
 | البورتات كلها مقفولة | طبيعي على استضافة مشتركة، الخدمة بتشتغل على 80/443 بس |
 
 ---
@@ -225,7 +231,7 @@ python3 brand/render.py
 python3 tests/lab_server.py 9080 &
 python3 tests/acceptance.py
 ```
-عشر اختبارات: CVSS، CVE، قواعد TLS، DNS rebinding، العناوين الخاصة، redirect خارج النطاق، وتطابق النتايج بين JSON و HTML و PDF.
+22 اختبار: CVSS، CVE، قواعد TLS، DNS rebinding، العناوين الخاصة، redirect خارج النطاق، ملف التفويض وأسبقية الـ out-of-scope، رفض تارجت برّا الملف بصفر طلبات، الكاب على 8 طلبات/ثانية، طلب واحد لكل host، الكاب جوه فحص البورتات، بلوك التفويض في التقرير، وتطابق النتايج بين JSON و HTML و PDF.
 
 ---
 
@@ -240,3 +246,34 @@ python3 tests/acceptance.py
 - لو عرض الشاشة أقل من 60 عمود، `run()` بيطبع سطر بسيط بدل حروف البلوك.
 
 الـ help في القايمة (`12`) بيطبع `parser.format_help()` نفسه، فأي flag جديد بيظهر في المكانين أوتوماتيك.
+
+---
+
+## 13) v2.3: ملف التفويض وحاكم المعدل
+
+### `modules/scope.py`
+
+| الحاجة | مكانها |
+| --- | --- |
+| شكل الملف (الأقسام والوايلدكارد) | `scope.txt.example` |
+| قراءة الملف والتحقق منه | `load(path)` |
+| قاعدة واحدة (اسم أو وايلدكارد أو IP) | `class Rule` و `Rule.matches(host)` |
+| قرار "مسموح ولا لأ" | `Scope.allows(host)` — بيبص على `out_of_scope` الأول |
+| اللي بيتكتب في التقرير | `Scope.describe()` |
+
+القواعد: الاسم العادي بيغطي نفسه وكل اللي تحته، `*.name` بيغطي الـ subdomains بس، والـ out-of-scope بيتغلب على أي قاعدة تانية. `smrecon.py` بينادي `load` و `check` قبل أي حاجة، وبيعمل `authorized_host(name, source)` على كل اسم بيرجع من الاستطلاع — اللي برّه بيتسجل في `authorization.out_of_scope_skipped` وما بيتلمسش.
+
+### `modules/limiter.py`
+
+`Governor(rps, concurrency, delay)` فيه `slot(host)` بتستخدم كـ context manager:
+
+```python
+with limiter.GOVERNOR.slot(host):
+    ...
+```
+
+جواه حاجتين: `_global_wait()` بتمشي على جدول زمني واحد للتشغيل كله (فالمعدل متوسطه مظبوط مهما كان عدد الـ threads)، و`Semaphore(concurrency)` لكل host مع `delay` بين كل طلب والتاني.
+
+**لو ضفت مسار شبكة جديد** (اتصال TCP أو UDP لهدف): لفه في `slot(host)` أو عدّي على `net.PINNER.connect` — ده أهم نقطة، لأنها بتغطي كل الاتصالات TCP. أي اتصال برّه النقطتين دي معناه طلب مش محسوب، والاختبار `the same cap holds inside the port scan` هو اللي بيمسك الحالة دي.
+
+`limiter.configure(rps, concurrency, delay)` بتستبدل الحاكم العام، و`GOVERNOR.summary()` بيرجع المعدل والطلبات لكل host — ده اللي بيتكتب في `authorization.requests` في التقرير.

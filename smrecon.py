@@ -5,18 +5,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from modules import dnsclient, dnsenum, findings, net, ports, probe, report, scoring, takeover, tlsaudit, vulns, webscan
+from modules import dnsclient, dnsenum, findings, limiter, net, ports, probe, report, scoring, scope, takeover, tlsaudit, vulns, webscan
 from modules.config import Config
 from modules.console import Console
-from modules.scope import ScopeError, check_scope
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
 
 DESCRIPTION = """SMRecon - authorized reconnaissance for a host you own.
 
-Every check runs inside the authorized scope. The target must appear in
-ALLOWED_TARGETS, DNS answers are pinned to approved addresses, private and
-loopback ranges are refused, and redirects cannot leave the host."""
+Nothing runs without an authorization file. The scope file lists the hosts you
+may test and the hosts you may not; anything outside it is skipped and recorded
+instead of touched. DNS answers are pinned to approved addresses, private and
+loopback ranges are refused, redirects cannot leave the host, and every request
+passes the same rate governor."""
 
 EPILOG = """examples:
   python smrecon.py                       open the interactive menu
@@ -24,13 +25,15 @@ EPILOG = """examples:
   python smrecon.py -t example.com --full-ports
   python smrecon.py -t example.com --port-range 1-1024
   python smrecon.py -t example.com --no-web --no-cloud
+  python smrecon.py --slow                same scan, a quarter of the rate
   python smrecon.py --help                this page
   python smrecon.py --version
 
 authorized use:
-  Only scan hosts you own or have written permission to test. The scope guard
-  refuses anything outside ALLOWED_TARGETS and refuses private addresses
-  unless ALLOW_PRIVATE_TARGETS is set for a local lab."""
+  Only scan hosts you own or have written permission to test. The run starts
+  from the scope file: an in-scope list, an out-of-scope list that always wins,
+  and nothing is touched outside it. Private addresses are refused unless
+  ALLOW_PRIVATE_TARGETS is set for a local lab."""
 
 
 def build_parser():
@@ -47,6 +50,7 @@ def build_parser():
 
     target = parser.add_argument_group("target and scope")
     target.add_argument("-t", "--target", metavar="HOST", help="host to assess, for example example.com (default: TARGET in .env)")
+    target.add_argument("--scope-file", metavar="PATH", help="authorization file with in-scope and out-of-scope hosts (default: SCOPE_FILE in .env, scope.txt)")
     target.add_argument("--allow-private", action="store_true", help="allow private and loopback addresses, for a local lab only (default: off)")
 
     scan = parser.add_argument_group("scan options")
@@ -56,6 +60,7 @@ def build_parser():
     scan.add_argument("--no-subdomains", action="store_true", help="skip certificate transparency, wordlist and permutations")
     scan.add_argument("--no-web", action="store_true", help="skip headers, cookies, methods, paths, CORS and redirect checks")
     scan.add_argument("--no-cloud", action="store_true", help="skip the S3 bucket checks")
+    scan.add_argument("--slow", action="store_true", help="quarter the request rate and widen the delay on the same host, for a fragile target")
     scan.add_argument("--threads", type=int, metavar="N", help="parallel workers for DNS and probes (default: THREADS in .env, 12)")
     scan.add_argument("--timeout", type=float, metavar="SECONDS", help="per request timeout (default: TIMEOUT in .env, 6)")
 
@@ -73,7 +78,8 @@ def settings_from(args, config):
     allow_private = args.allow_private or str(config.get("ALLOW_PRIVATE_TARGETS", "false")).lower() in ("1", "true", "yes")
     settings = {
         "target": target,
-        "allowed": config.get_list("ALLOWED_TARGETS", target),
+        "scope_file": args.scope_file or config.get("SCOPE_FILE", "scope.txt"),
+        "slow": args.slow,
         "allow_private": allow_private,
         "no_ports": args.no_ports,
         "no_subdomains": args.no_subdomains,
@@ -108,7 +114,6 @@ def expand_ports(spec):
 def run_scan(settings, console):
     config = Config()
     host = settings["target"]
-    allowed = settings["allowed"]
     timeout = settings["timeout"]
     threads = settings["threads"]
     user_agent = config.get("USER_AGENT", f"SMRecon/{VERSION}")
@@ -117,13 +122,24 @@ def run_scan(settings, console):
     output_dir = Path(settings["output_dir"])
     port_timeout = config.get_float("PORT_TIMEOUT", 1.5)
     max_probe_hosts = config.get_int("MAX_PROBE_HOSTS", 25)
-    tcp_threads = config.get_int("TCP_THREADS", 200)
-    tcp_rate = config.get_float("TCP_RATE", 0)
     full_timeout = config.get_float("FULL_SWEEP_TIMEOUT", 0.7)
-    web_rate = config.get_float("WEB_RATE", 5)
+    rate = config.get_float("RATE_LIMIT", 15)
+    concurrency = config.get_int("HOST_CONCURRENCY", 1)
+    delay = config.get_float("HOST_DELAY", 0.15)
+    slow_factor = config.get_float("SLOW_FACTOR", 4)
     udp_ports = [int(item) for item in config.get_list("UDP_PORTS", "53,123,1900") if item.isdigit()]
     perm_words = config.get_list("SUBDOMAIN_WORDS", "dev,staging,api,app,test,beta,admin,portal,cdn,static")
 
+    try:
+        authorized = scope.load(settings["scope_file"])
+        host = authorized.check(host)
+    except scope.ScopeError as error:
+        console.fail(str(error))
+        return None
+    if settings["slow"]:
+        rate = rate / slow_factor if rate else rate
+        delay = delay * slow_factor
+    governor = limiter.configure(rate, concurrency, delay)
     net.PINNER = net.Pinner(allow_private=settings["allow_private"])
     proxy_names = net.proxy_variables()
     servers = [item.strip() for item in settings["dns"].split(",") if item.strip()]
@@ -138,30 +154,38 @@ def run_scan(settings, console):
         port_list = sorted(set(ports.TOP_PORTS + [int(item) for item in config.get_list("PORTS", "") if item.isdigit()]))
         profile = f"top {len(port_list)}"
 
-    try:
-        host = check_scope(host, allowed)
-    except ScopeError as error:
-        console.fail(str(error))
-        return None
-
     collector = findings.Collector()
     started = datetime.now()
     console.splash(VERSION, "authorized reconnaissance", ["Mohamed Abualsaud SM", "MIT license", "python 3.8+"])
     console.info(f"target: {host}")
-    console.info(f"scope: {', '.join(allowed)}")
+    described = authorized.describe()
+    console.info(f"scope file: {described['file']} - {described['in_scope_rules']} in-scope, {described['out_of_scope_rules']} out-of-scope")
+    console.info(f"rate: {rate} req/s, {concurrency} request per host, {delay}s between two requests to the same host")
     console.info(f"threads {threads} - timeout {timeout}s - dns {', '.join(servers)}")
     if proxy_names:
         console.warn(f"proxy variables present ({', '.join(proxy_names)}) and ignored: every connection goes to the pinned address")
 
     steps = 7
     result = {
+        "authorization": {
+            "scope": described,
+            "rate": {
+                "requests_per_second": rate,
+                "host_concurrency": concurrency,
+                "host_delay_seconds": delay,
+                "slow_mode": bool(settings["slow"]),
+            },
+            "started_at": started.isoformat(timespec="seconds"),
+            "finished_at": "",
+            "requests": {},
+            "out_of_scope_skipped": [],
+        },
         "tool": "SMRecon",
         "version": VERSION,
         "target": host,
         "started_at": started.isoformat(timespec="seconds"),
         "finished_at": "",
         "duration": 0,
-        "scope": allowed,
         "threads": threads,
         "port_profile": profile,
         "dns": {},
@@ -179,6 +203,14 @@ def run_scan(settings, console):
         "limits": [],
         "risk": {},
     }
+
+    skipped = result["authorization"]["out_of_scope_skipped"]
+
+    def authorized_host(name, source):
+        if authorized.allows(name):
+            return True
+        skipped.append({"host": name, "source": source})
+        return False
 
     console.step(1, steps, "Scope pin and DNS records")
     try:
@@ -258,6 +290,7 @@ def run_scan(settings, console):
             if wildcard_addresses and set(row["addresses"]) and set(row["addresses"]) <= wildcard_addresses:
                 continue
             real.append(row)
+        real = [row for row in real if authorized_host(row["name"], "subdomain enumeration")]
         result["subdomains"]["resolved"] = real
         result["subdomains"]["names"] = [row["name"] for row in real]
         names = result["subdomains"]["names"]
@@ -271,9 +304,11 @@ def run_scan(settings, console):
         console.info("skipped")
     else:
         scan_timeout = full_timeout if len(port_list) > 2000 else port_timeout
-        scan_threads = tcp_threads if len(port_list) > 2000 else max(threads, 40)
+        scan_threads = max(threads, 40)
+        if len(port_list) > 2000:
+            console.note(f"{len(port_list)} ports at {rate} req/s is about {round(len(port_list) / rate / 60)} min, the cap holds for every port")
         result["ports_tested"] = port_list
-        result["ports"] = ports.scan(host, port_list, scan_timeout, scan_threads, tcp_rate, user_agent, console, profile)
+        result["ports"] = ports.scan(host, port_list, scan_timeout, scan_threads, user_agent, console, profile)
         for row in result["ports"]:
             label = " ".join(part for part in (row["service"], row["product"], row["version"]) if part)
             console.ok(f'{row["port"]}/{label} {row["banner"][:52]}')
@@ -306,7 +341,6 @@ def run_scan(settings, console):
         "max_body": max_body,
         "max_redirects": max_redirects,
         "threads": threads,
-        "rate": web_rate,
         "candidates": http_candidates,
     }
     for name in probe_targets:
@@ -437,6 +471,8 @@ def run_scan(settings, console):
         limits.append("Bucket checks need a name target, so they were skipped for this address.")
     if not result.get("udp_ports"):
         limits.append("No UDP port answered, which can also mean the network filters UDP rather than that the port is closed.")
+    if skipped:
+        limits.append(f"{len(skipped)} host(s) fell outside the scope file and were skipped without a request.")
     if proxy_names:
         limits.append(
             "Proxy environment variables were present and ignored: SMRecon opens raw sockets to the pinned address, so no HTTP library can route around it."
@@ -453,6 +489,8 @@ def run_scan(settings, console):
     finished = datetime.now()
     result["finished_at"] = finished.isoformat(timespec="seconds")
     result["duration"] = round((finished - started).total_seconds(), 1)
+    result["authorization"]["finished_at"] = result["finished_at"]
+    result["authorization"]["requests"] = governor.summary()
     paths = report.write(result, output_dir, console)
     result["reports"] = paths
 

@@ -1,4 +1,5 @@
 .env
+scope.txt
 output/
 __pycache__/
 *.pyc
