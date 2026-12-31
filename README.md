@@ -1,4 +1,4 @@
-![SMRecon](assets/banner.png)
+![SMRecon](assets/cover.png)
 
 # SMRecon
 
