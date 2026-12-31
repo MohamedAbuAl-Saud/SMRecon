@@ -2,11 +2,13 @@
 
 # SMRecon
 
-أداة **Recon** (استطلاع) بسيطة وقوية، مكتوبة بـ **Python** من غير أي مكتبات خارجية. بتشتغل على أي جهاز فيه Python 3.8 أو أحدث، من غير `pip install` ولا حاجة.
+أداة **Recon** (استطلاع) كاملة، مكتوبة بـ **Python** من غير أي مكتبات خارجية. بتشتغل على أي جهاز فيه Python 3.8 أو أحدث، من غير `pip install` ولا حاجة — حتى من موبايلك في Termux.
 
-لما تشغّلها بتفتح بشاشة ترحيب فيها اسمها بحروف بلوك كبيرة، النسخة، واسمك — وبعدها تبدأ الشغل.
+من غير أي أوامر، `python smrecon.py` بيفتح **واجهة ترمينال تفاعلية**: قائمة مرقّمة فيها كل إعداد (التارجت، البورتات، الـ subdomains، الويب، السحابة، الـ threads، الوقت، الـ DNS، مكان التقارير)، بتغيّر أي حاجة برقم والقايمة بترسم تاني، وتختار **11** يشتغل الفحص ويرجعك بنتايج ومسارات التقرير. و`--help` بيشرح كل flag بأقسامه، و`--version` بيطبع النسخة.
 
-بتعمل اللي أي **Red Team** بيعمله في أول ربع ساعة من أي شغل: تجمع الـ **DNS**، تدوّر على الـ **subdomains**، تفحص الـ **HTTP** والـ **TLS**، تفحص الـ **ports**، تدوّر على **subdomain takeover**، وتطلع تقرير **JSON + HTML + PDF** بالنتايج.
+الفحص نفسه بيمشي على **7 مراحل**: تثبيت النطاق على عنوان معتمد (IP pinning)، DNS كامل مع محاولة zone transfer، subdomains من شهادات الـ Certificate Transparency، فحص بورتات مع **service و version detection**، تحليل TLS، سطح الويب (headers، كوكيز، methods، مسارات حساسة، CORS، redirect)، ثم takeover و S3 وتطابق CVEs.
+
+كل ملاحظة في التقرير بتطلع بـ **CVSS 3.1 vector** محسوب من الـ spec (مش رقم مكتوب بالإيد)، وبدرجة ثقة (Confirmed / Potential / Informational / Not Verified)، وبالدليل الخام وبخطوة إصلاح. وتطابق الـ CVEs بيتم بـ **CPE** من vendor و product مؤكدين واستعلام **NVD**، وبيتكتب دايمًا **Potential** مش ثغرة مؤكدة. والتقرير بيطلع **JSON + HTML + PDF** في كل تشغيل.
 
 > الأداة دي بتشتغل على الأسماء اللي انت مالكها أو مسموح لك تختبرها بس. في `.env` فيه قايمة `ALLOWED_TARGETS`، وأي تارجت برّاها الأداة بترفضه قبل ما تلمس الشبكة.
 
@@ -28,19 +30,15 @@
 
 ![SMRecon report details](assets/report-details.png)
 
-**4) تشغيل على هدف اختبار محلي (tests/lab_server.py) — كل وحدة بتلاقي حاجة:**
-
-![SMRecon lab run](assets/terminal-lab.png)
-
-**5) قسم Assessment Confidence & Limitations في التقرير:**
+**4) قسم Assessment Confidence & Limitations في التقرير:**
 
 ![Assessment Confidence and Limitations](assets/report-confidence.png)
 
-**6) اختبارات القبول — 15/15:**
+**5) اختبارات القبول — 15/15:**
 
 ![Acceptance tests](assets/acceptance.png)
 
-**7) تقرير الـ PDF (أول صفحة) — بيتولد في نفس التشغيل:**
+**6) تقرير الـ PDF (أول صفحة) — بيتولد في نفس التشغيل:**
 
 ![SMRecon PDF report](assets/report-pdf.png)
 
@@ -50,28 +48,45 @@
 
 | المرحلة | اللي بيحصل |
 | --- | --- |
-| **1. DNS** | عميل DNS مكتوب من الصفر: A, AAAA, CNAME, NS, MX, TXT, SOA, CAA، ومعاه محاولة **zone transfer (AXFR)** على سيرفرات الـ NS |
+| **1. Scope pin + DNS** | تثبيت الاسم على عناوين معتمدة قبل أي اتصال، ورفض العناوين الخاصة والـ loopback، ثم A, AAAA, CNAME, NS, MX, TXT, SOA, CAA ومحاولة **zone transfer (AXFR)** على كل سيرفر NS |
 | **2. Subdomains** | شهادات الـ **Certificate Transparency** (crt.sh, Cert Spotter, HackerTarget) + wordlist + permutations، مع كشف **wildcard DNS** عشان ميجيبش نتايج وهمية |
-| **3. HTTP + TLS** | الحالة والعنوان والتقنيات، ومعاه **TLS audit** كامل: النسخ المدعومة (1.0 → 1.3)، الشفرات الضعيفة (RC4/3DES/NULL)، الشهادة وصلاحيتها، و **grade** من A+ لـ F |
-| **4. Ports** | فحص **TCP** (top ports أو **65535 بورت كاملة** أو رينج)، ومع كل بورت مفتوح **service و version detection** من البانر والبروتوكول، وكمان **UDP** على البورتات المشهورة |
-| **5. Web surface** | 10 security headers، أعلام الكوكيز (Secure/HttpOnly/SameSite)، الـ HTTP methods و TRACE، **robots.txt و sitemap**، بصمة التقنيات والـ **WAF/CDN**، **path enumeration** (.git, .env, backups, configs, admin panels) مع تحقق من المحتوى، **CORS**، و **open redirect** |
-| **6. Checks** | **subdomain takeover** بـ 26 بصمة خدمة، **S3 buckets** (public listing / اسم متاح)، خدمات مكشوفة على البورتات (Redis, Docker, RDP...)، وتلميحات **CVE** حسب النسخة |
-| **7. Scoring + Reports** | كل ملاحظة ليها **CVSS score** و**دليل خام** و**خطوة إصلاح**، ودرجة خطر نهائية، وتقرير **JSON + HTML + PDF** |
+| **3. Ports and services** | فحص **TCP** (top ports أو **65535 بورت كاملة** أو رينج مخصص)، ومع كل بورت مفتوح **service و version detection** من البانر والبروتوكول (SSH, FTP, SMTP, HTTP, TLS, MySQL, Redis)، وكمان **UDP** على 53 و 123 و 1900 |
+| **4. HTTP, TLS and certificate** | الحالة والعنوان والتقنيات، و**TLS audit** موثّق: النسخ المدعومة (1.0 → 1.3)، الشفرات الضعيفة (RC4/3DES/NULL/EXPORT)، وتقييم منفصل للـ **configuration** (6 نقاط) وللـ **certificate** (3 نقاط) مع أسباب كل درجة في `docs/TLS-GRADING.md` |
+| **5. Web surface** | 10 security headers، أعلام الكوكيز (Secure/HttpOnly/SameSite)، الـ HTTP methods و TRACE، **robots.txt و sitemap**، بصمة التقنيات والـ **WAF/CDN**، **22 مسار حساس + 9 لوحات إدارة** مع تحقق من محتوى الملف، **CORS**، و **open redirect** |
+| **6. Takeover, cloud and CVEs** | **subdomain takeover** بـ 26 بصمة خدمة، **S3 buckets** (public listing / اسم محجوز)، 12 خدمة مكشوفة على البورتات (Redis, Docker, RDP, MongoDB...)، وتطابق **CPE → NVD** بنطاقات النسخ |
+| **7. Scoring and reports** | CVSS 3.1 لكل ملاحظة، درجة ثقة، دليل خام، خطوة إصلاح، درجة خطر نهائية، وتقرير **JSON + HTML + PDF** بنفس المحتوى |
 
----
+| الواجهة | اللي بتعمله |
+| --- | --- |
+| **قائمة تفاعلية** | كل الإعدادات برقم، إعادة رسم بعد كل تغيير، تشغيل الفحص، رجوع للقايمة بالنتايج، وإلغاء بـ Ctrl+C |
+| **help وصفي** | `--help` بأقسام: general / target and scope / scan options / output / configuration / examples / authorized use، و`--version`، ونفس النص من خيار 12 في القايمة |
+| **حماية النطاق** | `ALLOWED_TARGETS` + IP pinning + حظر العناوين الخاصة + رفض أي redirect لاسم تاني — في الـ CLI وفي القائمة بنفس الكود |
 
-## النتيجة على موقعي
+## اختبارات القبول
+
+15 اختبار على هدف محلي، وكلها لازم تعدي قبل أي إصدار:
+
+```bash
+python3 tests/lab_server.py 9080 &
+python3 tests/acceptance.py
+```
+
+بتغطي: حساب CVSS 3.1، إن مفيش CVE بيتخترع، إن الـ CPE مش بيتبني من بانر غامض، قواعد تقييم TLS، حظر العناوين الخاصة و IPv4-mapped IPv6، DNS rebinding، سلاسل الـ redirects، متغيرات البروكسي، وتطابق النتايج بين JSON و HTML و PDF.
+
+## النتيجة على الهدف المحلي
+
+الهدف هو `tests/lab_server.py` — سيرفر محلي مزروع فيه ثغرات عن قصد، عشان كل وحدة تتحقق على حاجة حقيقية معروفة:
 
 | الحاجة | النتيجة |
 | --- | --- |
-| درجة الخطر | **20 / 100** — Grade **C** |
-| عدد الملاحظات | 8 |
-| IPs | `64.29.17.3`, `216.198.79.3` (Vercel) |
-| TLS | Google Trust Services، TLSv1.3، صالحة لحد 31 مارس 2027 |
-| البورتات المفتوحة | 80 و 443 بس |
-| Subdomain takeover | نضيف، مفيش CNAME معلّق |
+| درجة الخطر | **100 / 100** — Grade **E** |
+| عدد الملاحظات | 23 (2 critical, 3 high, 6 medium, 8 low, 4 info) |
+| أخطرها | `.env` مكشوف (9.1)، `.git/HEAD` مكشوف (9.1)، `backup.zip` (7.5) |
+| Web | CORS بيعكس الـ Origin مع credentials (7.4)، open redirect (4.3)، TRACE شغّال |
+| TLS | شهادة موقّعة ذاتيًا → certificate grade **F**، و configuration منفصل |
+| CVEs | nginx 1.18.0 و OpenSSH 9.2p1 كـ **Potential match** ببانر و CPE واضحين |
 
-أهم الملاحظات الحقيقية: **مفيش Content-Security-Policy** (Medium)، و**CORS مفتوح للكل** (`access-control-allow-origin: *`)، و**مفيش** `X-Frame-Options` و `Referrer-Policy` و `X-Content-Type-Options` (Low)، والسيرفر بيعلن نفسه (`server: Vercel`) — ودي معلومة بسيطة بس بتساعد أي حد بيستهدف الموقع.
+كل رقم هنا طالع من تشغيل حقيقي على الهدف ده، وكل ملاحظة معاها دليلها الخام في التقرير.
 
 ---
 
