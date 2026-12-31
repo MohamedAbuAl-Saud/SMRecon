@@ -298,7 +298,6 @@ def analyze(host, options, collector, console=None):
             "The edge answered with a bot challenge, so header, cookie and path checks were not run against the real application",
             f'GET https://{host}/ -> {home["status"]}, challenge page returned',
             "Run the deep web checks from an allow-listed address, and review the same headers in a normal browser session.",
-            cvss=0.0,
         )
         if console:
             console.warn("edge challenge returned, web surface checks limited")
@@ -327,7 +326,6 @@ def analyze(host, options, collector, console=None):
             "The response names the platform and sometimes its version, which shortens reconnaissance",
             f"server: {headers['server']}",
             "Strip or generalise the Server header at the edge.",
-            cvss=0.0,
         )
     if data["cdn"]:
         collector.add(
@@ -337,7 +335,6 @@ def analyze(host, options, collector, console=None):
             "Traffic is fronted by an edge provider; bypassing it means reaching the origin directly",
             "signatures: " + ", ".join(data["cdn"]),
             "Keep the origin unlisted and restricted to the edge provider's ranges.",
-            cvss=0.0,
         )
 
     for cookie in data["cookies"]:
@@ -356,7 +353,6 @@ def analyze(host, options, collector, console=None):
                 "A cookie without these flags can be read by scripts or sent over a downgraded connection",
                 cookie["raw"],
                 "Set Secure, HttpOnly and SameSite=Lax or Strict on every session cookie.",
-                cvss=3.1,
             )
 
     data["methods"] = _method_probe(host, options)
@@ -368,7 +364,6 @@ def analyze(host, options, collector, console=None):
             "The server echoes the request back, which enables cross-site tracing tricks",
             "TRACE / -> 200 with the request echoed",
             "Disable the TRACE method at the edge or in the server configuration.",
-            cvss=3.1,
         )
     allowed = data["methods"].get("allow", "")
     if allowed and any(word in allowed.upper() for word in ("PUT", "DELETE", "PATCH")):
@@ -379,7 +374,6 @@ def analyze(host, options, collector, console=None):
             "The Allow header advertises state-changing methods on the root path",
             f"Allow: {allowed}",
             "Confirm these methods are required and authenticated, otherwise remove them.",
-            cvss=3.1,
         )
 
     try:
@@ -396,7 +390,6 @@ def analyze(host, options, collector, console=None):
                     "A robots file lists paths that are not meant to be public, which is a map for an attacker",
                     "disallow: " + ", ".join(entries[:6]),
                     "Do not rely on robots.txt to hide anything; keep sensitive paths behind authentication.",
-                    cvss=0.0,
                 )
     except OSError:
         pass
@@ -430,7 +423,6 @@ def analyze(host, options, collector, console=None):
                 "Any origin is trusted and cookies are allowed, so a hostile page can read authenticated responses",
                 f"Origin: {origin} -> Access-Control-Allow-Origin: {allow_origin}, Allow-Credentials: {allow_credentials}",
                 "Allow only known origins and never combine a reflected origin with credentials.",
-                cvss=8.1,
             )
         elif allow_origin == origin:
             collector.add(
@@ -440,7 +432,6 @@ def analyze(host, options, collector, console=None):
                 "The response mirrors whatever origin asks, so any site can read public responses",
                 f"Origin: {origin} -> Access-Control-Allow-Origin: {allow_origin}",
                 "Return an explicit allow-list of origins instead of reflecting the request.",
-                cvss=5.3,
             )
         elif allow_origin == "*" and allow_credentials.lower() == "true":
             collector.add(
@@ -450,7 +441,6 @@ def analyze(host, options, collector, console=None):
                 "The wildcard with credentials is contradictory but some clients still honour it",
                 "Access-Control-Allow-Origin: * with Allow-Credentials: true",
                 "Use an explicit origin allow-list.",
-                cvss=5.3,
             )
         elif allow_origin == "*":
             collector.add(
@@ -460,7 +450,6 @@ def analyze(host, options, collector, console=None):
                 "Any origin may read responses from this host in a browser",
                 "Access-Control-Allow-Origin: *",
                 "Restrict the policy to the origins that need the data.",
-                cvss=3.1,
             )
     except (OSError, ssl.SSLError):
         pass
@@ -519,7 +508,6 @@ def analyze(host, options, collector, console=None):
                 "A query parameter sends the browser to an arbitrary host, which is used to make phishing links look like yours",
                 f"GET {path} -> {response['status']} Location: {location}",
                 "Validate redirect targets against a fixed allow-list.",
-                cvss=4.7,
             )
             break
     return data

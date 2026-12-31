@@ -1,9 +1,10 @@
 import html
-import http.client
 import re
 import socket
 import ssl
 import urllib.parse
+
+from . import net
 
 TITLE_PATTERN = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 GENERATOR_PATTERN = re.compile(r'<meta[^>]+name=["\']generator["\'][^>]+content=["\']([^"\']+)', re.IGNORECASE)
@@ -55,33 +56,30 @@ def _tls_info(host, port, timeout):
         raw.close()
 
 
-def fetch(host, port, use_tls, path, timeout, user_agent, max_body):
-    if use_tls:
-        connection = http.client.HTTPSConnection(host, port, timeout=timeout, context=ssl.create_default_context())
-    else:
-        connection = http.client.HTTPConnection(host, port, timeout=timeout)
-    try:
-        connection.request("GET", path, headers={"User-Agent": user_agent, "Accept": "text/html,*/*"})
-        response = connection.getresponse()
-        raw = response.getheaders()
-        headers = {key.lower(): value for key, value in raw}
-        body = response.read(max_body).decode("utf-8", "replace")
-        return {
-            "status": response.status,
-            "reason": response.reason,
-            "headers": headers,
-            "raw_headers": raw,
-            "body": body,
-        }
-    finally:
-        connection.close()
+def fetch(host, port, use_tls, path, timeout, user_agent, max_body, method="GET", extra=None):
+    headers = {"User-Agent": user_agent, "Accept": "text/html,*/*", "Host": host}
+    if extra:
+        headers.update(extra)
+    raw = net.http_request(host, port, use_tls, method, path, headers, timeout, max_body)
+    parsed = net.parse_response(raw)
+    parsed["body"] = parsed["body"].decode("utf-8", "replace")
+    return parsed
+
+
+def redirect_allowed(host, target):
+    parsed = urllib.parse.urlparse(target)
+    return bool(parsed.hostname) and parsed.hostname == host
 
 
 def _follow(host, port, use_tls, options):
+    return _follow_from(host, port, use_tls, "/", options)
+
+
+def _follow_from(host, port, use_tls, start_path, options):
     scheme = "https" if use_tls else "http"
     default = 443 if use_tls else 80
     authority = host if port == default else f"{host}:{port}"
-    url = f"{scheme}://{authority}/"
+    url = f"{scheme}://{authority}{start_path}"
     chain = []
     response = None
     for _ in range(options["max_redirects"] + 1):
@@ -96,7 +94,7 @@ def _follow(host, port, use_tls, options):
         target = urllib.parse.urljoin(url, location)
         chain.append({"from": url, "to": target, "status": response["status"]})
         next_parsed = urllib.parse.urlparse(target)
-        if next_parsed.hostname and next_parsed.hostname != host:
+        if not redirect_allowed(host, target):
             return url, response, chain
         url = target
         use_tls = next_parsed.scheme == "https"
@@ -191,7 +189,6 @@ def _audit(host, result):
                 "No HTTP response on the standard web ports",
                 result["error"] or "",
                 "Confirm the host is still deployed and serving.",
-                cvss=0.0,
             )
         )
         return items
@@ -204,7 +201,6 @@ def _audit(host, result):
                 "Traffic to this host is not encrypted",
                 result["url"],
                 "Redirect every plain request to HTTPS and enable HSTS.",
-                cvss=7.4,
             )
         )
     for hop in result["redirects"]:
@@ -217,7 +213,6 @@ def _audit(host, result):
                     "A response points the browser at another host, which widens the surface a visitor reaches",
                     f'{hop["status"]} {hop["from"]} -> {hop["to"]}',
                     "Keep redirects inside the host unless the destination is deliberate and documented.",
-                    cvss=0.0,
                 )
             )
             break

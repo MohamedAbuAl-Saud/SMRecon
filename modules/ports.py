@@ -3,6 +3,7 @@ import socket
 import ssl
 from concurrent.futures import ThreadPoolExecutor
 
+from . import net
 from .limiter import Limiter
 
 SERVICES = {
@@ -78,8 +79,8 @@ def _read_greeting(sock, timeout):
 
 def _http_banner(host, port, timeout, user_agent):
     try:
-        sock = socket.create_connection((host, port), timeout=timeout)
-    except OSError:
+        sock = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation):
         return ""
     try:
         request = f"HEAD / HTTP/1.0\r\nHost: {host}\r\nUser-Agent: {user_agent}\r\n\r\n"
@@ -123,8 +124,8 @@ def _tls_banner(host, port, timeout):
 
 def _redis_version(host, port, timeout):
     try:
-        sock = socket.create_connection((host, port), timeout=timeout)
-    except OSError:
+        sock = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation):
         return ""
     try:
         sock.settimeout(timeout)
@@ -144,8 +145,8 @@ def _redis_version(host, port, timeout):
 
 def _mysql_version(host, port, timeout):
     try:
-        sock = socket.create_connection((host, port), timeout=timeout)
-    except OSError:
+        sock = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation):
         return ""
     try:
         sock.settimeout(timeout)
@@ -198,8 +199,8 @@ def identify(host, port, timeout, user_agent):
         row["banner"] = version[:160]
         return row
     try:
-        sock = socket.create_connection((host, port), timeout=timeout)
-    except OSError:
+        sock = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation):
         return row
     try:
         text = _read_greeting(sock, timeout)
@@ -226,14 +227,11 @@ def identify(host, port, timeout, user_agent):
 
 def _probe(host, port, timeout, user_agent, limiter):
     limiter.wait()
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.settimeout(timeout)
     try:
-        code = sock.connect_ex((host, port))
-    finally:
-        sock.close()
-    if code != 0:
+        sock = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation):
         return None
+    sock.close()
     return identify(host, port, timeout, user_agent)
 
 

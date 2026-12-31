@@ -162,6 +162,7 @@ class Report:
         self.risk_panel()
         self.facts()
         self.findings()
+        self.confidence()
         self.table_section("Hosts", ["HOST", "STATUS", "TECHNOLOGIES", "TLS ISSUER", "TITLE"], self.host_rows(), [165, 42, 88, 104, 108])
         self.table_section("TLS audit", ["CHECK", "VALUE"], self.tls_rows(), [110, 397])
         self.table_section("Open ports and services", ["PORT", "SERVICE", "PRODUCT", "BANNER"], self.port_rows(), [45, 70, 120, 272])
@@ -279,7 +280,7 @@ class Report:
             detail_lines = _wrap(finding["detail"], CONTENT_WIDTH - 34, 8, "F1")
             evidence_lines = _wrap(finding["evidence"], CONTENT_WIDTH - 34, 7.5, "F3")
             fix_lines = _wrap("fix  " + finding.get("remediation", ""), CONTENT_WIDTH - 34, 7.5, "F1")
-            height = 20 + len(detail_lines) * 10 + len(evidence_lines) * 9 + len(fix_lines) * 9 + 10
+            height = 20 + len(detail_lines) * 10 + len(evidence_lines) * 9 + len(fix_lines) * 9 + 18
             self.ensure(height + 6)
             top = self.y
             self.doc.box(MARGIN, top - height, CONTENT_WIDTH, height, "panel", "line")
@@ -289,7 +290,7 @@ class Report:
             self.doc.text(
                 PAGE_WIDTH - MARGIN - 12 - badge_width,
                 top - 13,
-                f'{finding.get("cvss", 0)} {finding["severity"].upper()}', 
+                (f'{finding["cvss"]} {finding["severity"].upper()}' if finding.get("cvss") is not None else f'NOT SCORED {finding["severity"].upper()}'), 
                 6.5,
                 "F2",
                 finding["severity"],
@@ -307,6 +308,29 @@ class Report:
                 self.doc.text(MARGIN + 14, cursor, line, 7.5, "F1", "accent")
                 cursor -= 9
             self.y = top - height - 6
+
+    def confidence(self):
+        self.heading("Assessment Confidence & Limitations")
+        buckets = {"confirmed": [], "potential": [], "informational": [], "not verified": []}
+        for finding in scoring.sorted_findings(self.result["findings"]):
+            if finding.get("cvss") is None:
+                buckets["informational"].append(finding["title"])
+            elif finding.get("confidence") == "potential":
+                buckets["potential"].append(f'{finding["title"]} - {finding.get("cvss_vector", "")}')
+            else:
+                buckets["confirmed"].append(f'{finding["title"]} ({finding["cvss"]} {finding.get("cvss_rating", "")})')
+        buckets["not verified"] = list(self.result.get("limits", []))
+        for name in ("confirmed", "potential", "informational", "not verified"):
+            items = buckets[name] or ["none"]
+            self.ensure(20 + len(items) * 11)
+            self.doc.text(MARGIN, self.y - 9, f"{name.upper()} ({len(buckets[name])})", 7.5, "F2", "muted")
+            self.y -= 16
+            for item in items:
+                for line in _wrap("- " + item, CONTENT_WIDTH - 12, 7.5, "F1"):
+                    self.ensure(12)
+                    self.doc.text(MARGIN + 6, self.y - 8, line, 7.5, "F1", "text")
+                    self.y -= 10
+            self.y -= 4
 
     def table_section(self, title, headers, rows, widths, note=""):
         self.heading(title, note)
@@ -349,13 +373,16 @@ class Report:
         tls = self.result.get("tls") or {}
         certificate = tls.get("certificate") or {}
         return [
+            ["method", tls.get("method", "not run")],
+            ["config grade", f'{tls.get("configuration", {}).get("grade", "-")} ({tls.get("configuration", {}).get("points", 0)}/{tls.get("configuration", {}).get("max", 0)})'],
+            ["cert grade", f'{tls.get("certificate", {}).get("grade", "-")} ({tls.get("certificate", {}).get("points", 0)}/3)'],
             ["protocols", ", ".join(label for label, on in (tls.get("protocols") or {}).items() if on) or "none"],
             ["weak ciphers", ", ".join(tls.get("weak_ciphers", [])) or "none accepted"],
             ["issuer", certificate.get("issuer", {}).get("organizationName", "") or "-"],
             ["expires", certificate.get("not_after", "") or "-"],
             ["days left", str(tls.get("days_left", "-"))],
             ["hostname", "covered" if tls.get("hostname_matched") else "not covered"],
-            ["grade", f'{tls.get("grade", "-")} ({tls.get("points", 0)}/8)'],
+
         ]
 
     def port_rows(self):

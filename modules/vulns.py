@@ -1,6 +1,6 @@
 import re
 
-from . import findings, probe
+from . import cve, findings, probe
 
 BUCKET_SUFFIXES = ("", "-backup", "-backups", "-dev", "-staging", "-stage", "-assets", "-static", "-media", "-files", "-prod", "-test", "-old", "-archive")
 
@@ -93,7 +93,6 @@ def check_buckets(host, timeout, user_agent, collector, console=None):
                 "The bucket allows anonymous listing, so every object name inside it is readable",
                 f"GET https://{target}/ -> 200 ListBucketResult",
                 "Remove the public list permission from the bucket policy and review what was exposed.",
-                cvss=7.5,
             )
         elif response["status"] == 403 and ("AccessDenied" in body or "access denied" in body.lower()):
             row["state"] = "exists, private"
@@ -127,30 +126,32 @@ def check_services(host, open_ports, collector):
     return reported
 
 
-def check_versions(host, services, collector):
+def check_versions(host, services, collector, timeout=6.0):
     hints = []
     for row in services:
-        product = (row.get("product") or "").lower()
-        version = row.get("version") or ""
-        if not product or not version:
+        product = (row.get("product") or "").strip()
+        version = (row.get("version") or "").strip()
+        if not product or not version or not re.search(r"\d", version):
             continue
-        for rule in VERSION_RULES:
-            if rule["product"] not in product:
-                continue
-            current = _version_tuple(version)
-            if current >= rule["below"]:
-                continue
-            if rule.get("above") and current < rule["above"]:
-                continue
+        result = cve.lookup(product, version, timeout=timeout)
+        if result["source"] == "not verified":
+            collector.limits.append(f'{product} {version} was not matched to a CPE: {result["reason"]}')
+            continue
+        if result["source"] == "unavailable":
+            collector.limits.append(f'NVD lookup for {product} {version} failed ({result.get("error", "unknown")})')
+        for match in result["matches"]:
+            vector = (match.get("cvss") or {}).get("vector") or None
             collector.add(
-                f"Version matches {rule['cve']}: {product} {version}",
+                f"Potential CVE match: {match['id']} ({product} {version})",
                 "versions",
                 host,
-                rule["detail"] + ". Confirm the exact build before reporting this as confirmed.",
-                f"{product} {version} on port {row['port']}",
-                rule["remediation"],
-                cvss=rule["cvss"],
-                references=[f"https://nvd.nist.gov/vuln/detail/{rule['cve']}"],
+                f'{match.get("summary", "")} This is a version match against NVD data, not an exploited vulnerability: confirm the build and the vulnerable code path before reporting it.',
+                f'banner: {row["banner"][:120] or "none"} | cpe: {result["cpe"]} | source: {result["source"]} | port {row["port"]}',
+                "Upgrade to a build outside the affected range, or document why the vulnerable path is unreachable.",
+                vector=vector,
+                confidence="potential",
+                impact="Depends on whether the affected component is reachable and configured as the advisory assumes.",
+                references=[f"https://nvd.nist.gov/vuln/detail/{match['id']}"],
             )
-            hints.append(rule["cve"])
+            hints.append(match["id"])
     return hints

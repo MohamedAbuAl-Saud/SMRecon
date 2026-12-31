@@ -77,6 +77,12 @@ td.mono, th.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, m
 .cvss { display: inline-block; padding: 1px 7px; border-radius: 6px; background: #121212; border: 1px solid var(--line); color: var(--muted); font-size: 10.5px; letter-spacing: 0.5px; }
 .fix { margin-top: 8px; font-size: 12.5px; color: #9fb2c8; }
 .fix b { color: var(--accent); font-weight: 600; }
+.conf { display: inline-block; padding: 1px 7px; border-radius: 6px; font-size: 10px; letter-spacing: 0.6px; text-transform: uppercase; border: 1px solid var(--line); color: var(--muted); }
+.bucket { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 10px; }
+.bucket h3 { font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; color: var(--muted); margin-bottom: 8px; font-weight: 600; }
+.bucket ul { list-style: none; }
+.bucket li { padding: 4px 0 4px 16px; position: relative; font-size: 12.5px; }
+.bucket li:before { content: "·"; position: absolute; left: 2px; color: var(--accent); }
 .empty { color: var(--muted); font-size: 12.5px; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; }
 footer { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--muted); font-size: 11.5px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .tag { color: var(--accent); }
@@ -121,6 +127,31 @@ def _table(headers, rows, mono_columns=(), empty="nothing found"):
     return f'<table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>'
 
 
+def cvss_label(finding):
+    if finding.get("cvss") is None:
+        return "not scored"
+    return f'{finding["cvss"]} {finding.get("cvss_rating", "")} · {finding.get("cvss_vector", "")}'
+
+
+def _confidence(result):
+    buckets = {"confirmed": [], "potential": [], "informational": [], "not verified": []}
+    for finding in scoring.sorted_findings(result["findings"]):
+        confidence = finding.get("confidence", "confirmed")
+        if finding.get("cvss") is None:
+            buckets["informational"].append(f'{finding["title"]} ({finding["module"]})')
+        elif confidence == "potential":
+            buckets["potential"].append(f'{finding["title"]} — {finding.get("cvss_vector", "")}')
+        else:
+            buckets["confirmed"].append(f'{finding["title"]} ({finding["cvss"]} {finding.get("cvss_rating", "")})')
+    buckets["not verified"] = list(result.get("limits", []))
+    blocks = []
+    for name in ("confirmed", "potential", "informational", "not verified"):
+        items = buckets[name]
+        body = "".join(f"<li>{_esc(item)}</li>" for item in items) or "<li>none</li>"
+        blocks.append(f'<div class="bucket"><h3>{name} ({len(items)})</h3><ul>{body}</ul></div>')
+    return "".join(blocks)
+
+
 def _findings(findings):
     if not findings:
         return '<div class="empty">No issues matched the enabled checks.</div>'
@@ -129,11 +160,13 @@ def _findings(findings):
         blocks.append(
             f'<div class="finding {finding["severity"]}">'
             f'<div class="head"><span class="title">{_esc(finding["title"])}</span>'
-            f'<span class="cvss mono">CVSS {_esc(finding.get("cvss", 0))}</span>'
+            f'<span class="conf">{_esc(finding.get("confidence", "confirmed"))}</span>'
+            f'<span class="cvss mono">{_esc(cvss_label(finding))}</span>'
             f'<span class="pill {finding["severity"]}">{finding["severity"]}</span></div>'
             f'<div class="detail">{_esc(finding["detail"])}</div>'
             f'<div class="evidence mono">{_esc(finding["evidence"])}</div>'
-            f'<div class="fix"><b>fix</b> {_esc(finding.get("remediation", ""))}</div>'
+            + (f'<div class="detail"><b>impact</b> {_esc(finding.get("impact"))}</div>' if finding.get("impact") else "")
+            + f'<div class="fix"><b>fix</b> {_esc(finding.get("remediation", ""))}</div>'
             f"</div>"
         )
     return "".join(blocks)
@@ -143,6 +176,9 @@ def render_html(result):
     risk = result["risk"]
     tls = result.get("tls") or {}
     tls_rows = [
+        ["Method", tls.get("method", "not run")],
+        ["Configuration grade", f'{tls.get("configuration", {}).get("grade", "-")} ({tls.get("configuration", {}).get("points", 0)}/{tls.get("configuration", {}).get("max", 0)})'],
+        ["Certificate grade", f'{tls.get("certificate", {}).get("grade", "-")} ({tls.get("certificate", {}).get("points", 0)}/3)'],
         ["Protocols accepted", ", ".join(label for label, on in (tls.get("protocols") or {}).items() if on) or "none"],
         ["Weak cipher suites", ", ".join(tls.get("weak_ciphers", [])) or "none accepted"],
         ["Certificate subject", (tls.get("certificate") or {}).get("subject", {}).get("commonName", "") or "-"],
@@ -265,6 +301,10 @@ def render_html(result):
 </section>
 
 <section><h2>Findings</h2>{_findings(scoring.sorted_findings(result["findings"]))}</section>
+
+<section><h2>Assessment Confidence &amp; Limitations</h2>
+{_confidence(result)}
+</section>
 
 <section><h2>Hosts</h2>
 {_table(["Host", "Status", "Technologies", "TLS issuer", "Title"], host_rows, (0,))}
