@@ -2,6 +2,8 @@ import ipaddress
 import socket
 import ssl
 
+from . import limiter
+
 
 class ScopeViolation(Exception):
     pass
@@ -71,17 +73,18 @@ class Pinner:
     def connect(self, host, port, timeout):
         addresses = self.resolve(host, port)
         last_error = None
-        for address in addresses:
-            self.verify(host, address)
-            family = socket.AF_INET6 if ":" in address else socket.AF_INET
-            sock = socket.socket(family, socket.SOCK_STREAM)
-            sock.settimeout(timeout)
-            try:
-                sock.connect((address, port))
-                return sock
-            except OSError as error:
-                last_error = error
-                sock.close()
+        with limiter.GOVERNOR.slot(host):
+            for address in addresses:
+                self.verify(host, address)
+                family = socket.AF_INET6 if ":" in address else socket.AF_INET
+                sock = socket.socket(family, socket.SOCK_STREAM)
+                sock.settimeout(timeout)
+                try:
+                    sock.connect((address, port))
+                    return sock
+                except OSError as error:
+                    last_error = error
+                    sock.close()
         raise last_error or OSError(f"no address for {host}")
 
 

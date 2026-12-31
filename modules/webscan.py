@@ -4,7 +4,6 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 from . import findings, probe
-from .limiter import Limiter
 
 HEADER_CHECKS = {
     "strict-transport-security": (
@@ -455,13 +454,11 @@ def analyze(host, options, collector, console=None):
         pass
 
     baseline = _soft_404(host, options)
-    limiter = Limiter(options.get("rate", 0))
     tasks = [(path, score, title, kind, marker) for path, score, title, kind, marker in PROBE_PATHS]
     tasks += [(path, score, title, "admin", None) for path, score, title in ADMIN_PATHS]
 
     def worker(task):
         path, score, title, kind, marker = task
-        limiter.wait()
         answer = _path_exists(host, path, options, baseline)
         if not answer:
             return None

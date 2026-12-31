@@ -1,5 +1,6 @@
 import sys
 
+from .config import Config
 from .console import Console
 
 FIELDS = (
@@ -32,6 +33,16 @@ class Session:
             return "off"
         return "top ports"
 
+    def rate(self):
+        config = Config()
+        rate = config.get_float("RATE_LIMIT", 15)
+        delay = config.get_float("HOST_DELAY", 0.15)
+        if self.settings.get("slow"):
+            factor = config.get_float("SLOW_FACTOR", 4)
+            rate = rate / factor if rate else rate
+            delay = delay * factor
+        return {"rate": rate, "concurrency": config.get_int("HOST_CONCURRENCY", 1), "delay": delay}
+
     def values(self):
         return {
             "target": self.settings["target"] or "(not set)",
@@ -52,7 +63,9 @@ class Session:
         console.write()
         console.write(console.paint("  SMRecon " + self.version + " - interactive", "bold"))
         scope = "private addresses blocked" if not self.settings["allow_private"] else "private addresses allowed"
-        console.write(console.paint(f"  scope: {', '.join(self.settings['allowed']) or 'none'} - {scope}", "grey"))
+        rate = self.rate()
+        console.write(console.paint(f"  scope file: {self.settings['scope_file']} - {scope}", "grey"))
+        console.write(console.paint(f"  rate: {rate['rate']} req/s, {rate['concurrency']} per host, {rate['delay']}s delay", "grey"))
         console.write()
         for key, field, label in FIELDS:
             value = values[field]

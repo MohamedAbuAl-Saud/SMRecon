@@ -4,7 +4,7 @@ import ssl
 from concurrent.futures import ThreadPoolExecutor
 
 from . import net
-from .limiter import Limiter
+from . import limiter
 
 SERVICES = {
     20: "ftp-data", 21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp", 53: "dns",
@@ -104,8 +104,8 @@ def _tls_banner(host, port, timeout):
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     try:
-        raw = socket.create_connection((host, port), timeout=timeout)
-    except OSError:
+        raw = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation):
         return {}
     try:
         with context.wrap_socket(raw, server_hostname=host) as tls:
@@ -225,8 +225,7 @@ def identify(host, port, timeout, user_agent):
     return row
 
 
-def _probe(host, port, timeout, user_agent, limiter):
-    limiter.wait()
+def _probe(host, port, timeout, user_agent):
     try:
         sock = net.PINNER.connect(host, port, timeout)
     except (OSError, net.ScopeViolation):
@@ -235,14 +234,13 @@ def _probe(host, port, timeout, user_agent, limiter):
     return identify(host, port, timeout, user_agent)
 
 
-def scan(host, port_list, timeout, threads, rate, user_agent, console=None, label="tcp"):
-    limiter = Limiter(rate)
+def scan(host, port_list, timeout, threads, user_agent, console=None, label="tcp"):
     found = []
     total = len(port_list)
     done = 0
     step = max(1, total // 10)
     with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
-        for row in pool.map(lambda port: _probe(host, port, timeout, user_agent, limiter), port_list):
+        for row in pool.map(lambda port: _probe(host, port, timeout, user_agent), port_list):
             done += 1
             if console and total > 500 and done % step == 0:
                 console.note(f"{label}: {done}/{total} ports tested, {len(found)} open")
@@ -263,8 +261,9 @@ def _udp_probe(host, port, timeout):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(timeout)
     try:
-        sock.sendto(payload, (host, port))
-        data, _ = sock.recvfrom(1024)
+        with limiter.GOVERNOR.slot(host):
+            sock.sendto(payload, (host, port))
+            data, _ = sock.recvfrom(1024)
         return data
     except OSError:
         return None

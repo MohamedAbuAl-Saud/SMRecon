@@ -35,7 +35,10 @@ TECH_SIGNATURES = {
 
 def _tls_info(host, port, timeout):
     context = ssl.create_default_context()
-    raw = socket.create_connection((host, port), timeout=timeout)
+    try:
+        raw = net.PINNER.connect(host, port, timeout)
+    except (OSError, net.ScopeViolation) as error:
+        return {"trusted": False, "subject": "", "issuer": "", "expires": "", "protocol": "", "sans": [], "error": str(error)}
     try:
         with context.wrap_socket(raw, server_hostname=host) as tls:
             cert = tls.getpeercert() or {}

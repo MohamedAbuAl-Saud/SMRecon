@@ -244,6 +244,31 @@ def render_html(result):
         ]
         for row in result["takeover"]["checked"]
     ]
+    auth = result.get("authorization") or {}
+    auth_scope = auth.get("scope") or {}
+    auth_rate = auth.get("rate") or {}
+    auth_requests = auth.get("requests") or {}
+    auth_facts = [
+        ("Scope file", auth_scope.get("file", "-")),
+        ("In-scope entries", str(auth_scope.get("in_scope_rules", 0))),
+        ("Out-of-scope entries", str(auth_scope.get("out_of_scope_rules", 0))),
+        ("Requests per second", str(auth_rate.get("requests_per_second", "-"))),
+        ("Requests per host", str(auth_rate.get("host_concurrency", "-"))),
+        ("Delay on the same host", f'{auth_rate.get("host_delay_seconds", "-")}s'),
+        ("Requests issued", str(auth_requests.get("requests_issued", "-"))),
+        ("Slow mode", "on" if auth_rate.get("slow_mode") else "off"),
+        ("Run started", auth.get("started_at", "-")),
+        ("Run finished", auth.get("finished_at", "-")),
+    ]
+    scope_rows = [[f'<span class="mono">{_esc(item)}</span>', "in scope"] for item in auth_scope.get("in_scope", [])]
+    scope_rows += [
+        [f'<span class="mono">{_esc(item)}</span>', '<span class="pill high">out of scope</span>']
+        for item in auth_scope.get("out_of_scope", [])
+    ]
+    skip_rows = [
+        [f'<span class="mono">{_esc(row.get("host", ""))}</span>', _esc(row.get("source", ""))]
+        for row in auth.get("out_of_scope_skipped", [])
+    ]
     wildcard = result["subdomains"].get("wildcard") or {}
     if wildcard.get("wildcard"):
         subdomain_note = (
@@ -285,6 +310,11 @@ def render_html(result):
   <div class="sub mono">{_esc(result["started_at"])}</div></div>
 </header>
 
+<section><h2>Authorization and rate</h2>
+  <div class="facts">{_facts(auth_facts)}</div>
+  <div style="margin-top:10px">{_table(["Scope entry", "Rule"], scope_rows, (0,), "the scope file lists no entry")}</div>
+</section>
+
 <section>
   <div class="overview">
     <div class="risk">
@@ -304,6 +334,10 @@ def render_html(result):
 
 <section><h2>Assessment Confidence &amp; Limitations</h2>
 {_confidence(result)}
+</section>
+
+<section><h2>Out of scope - not touched</h2>
+{_table(["Host", "Found by"], skip_rows, (0,), "Nothing outside the scope file surfaced during this run.")}
 </section>
 
 <section><h2>Hosts</h2>
@@ -358,5 +392,5 @@ def write(result, output_dir, console=None):
     if console:
         console.ok(f"json report: {json_path}")
         console.ok(f"html report: {html_path}")
-    pdf_path = pdfreport.write(result, output_dir, console)
+    pdf_path = pdfreport.write(result, output_dir, console, stamp)
     return {"json": str(json_path), "html": str(html_path), "pdf": pdf_path}

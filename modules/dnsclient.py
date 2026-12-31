@@ -2,6 +2,8 @@ import random
 import socket
 import struct
 
+from . import limiter
+
 TYPE_BY_NAME = {
     "A": 1,
     "NS": 2,
@@ -131,8 +133,9 @@ def query(name, qtype, servers, timeout=4.0, attempts=2):
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.settimeout(timeout)
             try:
-                sock.sendto(packet, (server, 53))
-                data, _ = sock.recvfrom(4096)
+                with limiter.GOVERNOR.slot(server):
+                    sock.sendto(packet, (server, 53))
+                    data, _ = sock.recvfrom(4096)
             except OSError as error:
                 last_error = str(error)
                 continue
@@ -203,7 +206,8 @@ def axfr(domain, servers, timeout=5.0):
         query += encode_name(domain) + struct.pack(">HH", TYPE_BY_NAME["AXFR"], 1)
         outcome = "no answer"
         try:
-            sock = socket.create_connection((addresses[0], 53), timeout=timeout)
+            with limiter.GOVERNOR.slot(addresses[0]):
+                sock = socket.create_connection((addresses[0], 53), timeout=timeout)
             sock.settimeout(timeout)
         except OSError as error:
             result["attempts"].append({"server": nameserver, "outcome": str(error)})

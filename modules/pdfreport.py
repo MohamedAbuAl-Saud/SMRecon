@@ -161,8 +161,10 @@ class Report:
         self.header()
         self.risk_panel()
         self.facts()
+        self.authorization()
         self.findings()
         self.confidence()
+        self.table_section("Out of scope - not touched", ["HOST", "FOUND BY"], self.skipped_rows(), [300, 207], "nothing outside the scope file surfaced")
         self.table_section("Hosts", ["HOST", "STATUS", "TECHNOLOGIES", "TLS ISSUER", "TITLE"], self.host_rows(), [165, 42, 88, 104, 108])
         self.table_section("TLS audit", ["CHECK", "VALUE"], self.tls_rows(), [110, 397])
         self.table_section("Open ports and services", ["PORT", "SERVICE", "PRODUCT", "BANNER"], self.port_rows(), [45, 70, 120, 272])
@@ -254,6 +256,46 @@ class Report:
             self.doc.text(left + 8, baseline - 8, label, 6, "F1", "muted")
             self.doc.text(left + 8, baseline - 18, _clip(value, column_width - 24, 8.5, "F3"), 8.5, "F3", "text")
         self.y = top - rows * row_height - 14
+
+    def authorization(self):
+        auth = self.result.get("authorization") or {}
+        scope_info = auth.get("scope") or {}
+        rate = auth.get("rate") or {}
+        requests = auth.get("requests") or {}
+        pairs = [
+            ("SCOPE FILE", scope_info.get("file", "-")),
+            ("IN SCOPE", ", ".join(scope_info.get("in_scope", [])) or "-"),
+            ("OUT OF SCOPE", ", ".join(scope_info.get("out_of_scope", [])) or "none"),
+            (
+                "RATE",
+                f'{rate.get("requests_per_second", "-")} req/s  ·  {rate.get("host_concurrency", "-")} per host  ·  {rate.get("host_delay_seconds", "-")}s delay',
+            ),
+            ("REQUESTS ISSUED", str(requests.get("requests_issued", "-"))),
+            ("SLOW MODE", "on" if rate.get("slow_mode") else "off"),
+            ("RUN STARTED", auth.get("started_at", "-")),
+            ("RUN FINISHED", auth.get("finished_at", "-")),
+        ]
+        self.heading("Authorization and rate")
+        column_width = CONTENT_WIDTH / 2
+        row_height = 26
+        rows = (len(pairs) + 1) // 2
+        self.ensure(rows * row_height + 10)
+        top = self.y
+        for index, (label, value) in enumerate(pairs):
+            column = index % 2
+            row = index // 2
+            left = MARGIN + column * column_width
+            baseline = top - row * row_height
+            self.doc.box(left, baseline - 22, column_width - 8, 22, "panel", None)
+            self.doc.text(left + 8, baseline - 8, label, 6, "F1", "muted")
+            self.doc.text(left + 8, baseline - 18, _clip(value, column_width - 24, 8.5, "F3"), 8.5, "F3", "text")
+        self.y = top - rows * row_height - 14
+
+    def skipped_rows(self):
+        rows = []
+        for row in (self.result.get("authorization") or {}).get("out_of_scope_skipped", []):
+            rows.append([row.get("host", ""), row.get("source", "")])
+        return rows
 
     def tls_value(self, key):
         if not self.result["hosts"]:
@@ -464,10 +506,10 @@ class Report:
         self.doc.page = total - 1
 
 
-def write(result, output_dir, console=None):
+def write(result, output_dir, console=None, stamp=None):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = stamp or datetime.now().strftime("%Y%m%d-%H%M%S")
     safe_target = result["target"].replace(".", "_")
     path = output_dir / f"smrecon-{safe_target}-{stamp}.pdf"
     path.write_bytes(Report(result).build())
