@@ -38,7 +38,7 @@
     <text x="116" y="136" text-anchor="middle" font-size="27" font-weight="700" fill="#04120c">SM</text>
     <text x="80" y="248" font-size="88" font-weight="700" letter-spacing="-2.6" fill="#f2f7fd">SMRecon</text>
     <rect x="82" y="272" width="112" height="4" rx="2" fill="#3ddc97"/>
-    <text x="80" y="364" font-size="18" fill="#7d8ea6">Recon from the first DNS query to a finished HTML report.</text>
+    <text x="80" y="364" font-size="18" fill="#7d8ea6">Recon from the first DNS query to a finished PDF report.</text>
   </g>
 
   <g font-family="'DejaVu Sans Mono', ui-monospace, Consolas, monospace">
@@ -50,10 +50,10 @@
   <g font-family="'DejaVu Sans Mono', ui-monospace, Consolas, monospace" font-size="12.5" fill="#7d8ea6">
     <rect x="80" y="450" width="92" height="34" rx="9" fill="#0c141d" stroke="#1b2634"/>
     <text x="126" y="472" text-anchor="middle">7 stages</text>
-    <rect x="182" y="450" width="92" height="34" rx="9" fill="#0c141d" stroke="#1b2634"/>
-    <text x="228" y="472" text-anchor="middle">20 ports</text>
-    <rect x="284" y="450" width="152" height="34" rx="9" fill="#0c141d" stroke="#1b2634"/>
-    <text x="360" y="472" text-anchor="middle">14 fingerprints</text>
+    <rect x="182" y="450" width="104" height="34" rx="9" fill="#0c141d" stroke="#1b2634"/>
+    <text x="234" y="472" text-anchor="middle">65535 ports</text>
+    <rect x="296" y="450" width="164" height="34" rx="9" fill="#0c141d" stroke="#1b2634"/>
+    <text x="378" y="472" text-anchor="middle">26 fingerprints</text>
   </g>
 
   <g font-family="'DejaVu Sans Mono', ui-monospace, Consolas, monospace">
@@ -74,16 +74,16 @@
 
   <g font-family="'DejaVu Sans Mono', ui-monospace, Consolas, monospace" font-size="13">
     <text x="700" y="176"><tspan fill="#3ddc97">$</tspan><tspan fill="#c8d4e3" xml:space="preserve"> python3 smrecon.py -t target.com</tspan></text>
-    <text x="700" y="206"><tspan fill="#56d4dd">[1/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> DNS records</tspan></text>
-    <text x="700" y="236"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> A 64.29.17.3  216.198.79.3</tspan></text>
-    <text x="700" y="266"><tspan fill="#56d4dd">[2/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> subdomains</tspan></text>
-    <text x="700" y="296"><tspan fill="#ffd43b">[!]</tspan><tspan fill="#8b9aae" xml:space="preserve"> wildcard dns, wordlist off</tspan></text>
-    <text x="700" y="326"><tspan fill="#56d4dd">[3/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> http + tls</tspan></text>
-    <text x="700" y="356"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> 200 OK  tlsv1.3  vercel</tspan></text>
-    <text x="700" y="386"><tspan fill="#56d4dd">[4/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> ports</tspan></text>
-    <text x="700" y="416"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> 80, 443 open</tspan></text>
-    <text x="700" y="446"><tspan fill="#56d4dd">[6/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> risk scoring</tspan></text>
-    <text x="700" y="476"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#ffd43b" xml:space="preserve"> 20/100</tspan><tspan fill="#8b9aae" xml:space="preserve"> grade C</tspan></text>
+    <text x="700" y="206"><tspan fill="#56d4dd">[1/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> scope pin + dns records</tspan></text>
+    <text x="700" y="236"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> pinned 64.29.17.3  216.198.79.3</tspan></text>
+    <text x="700" y="266"><tspan fill="#56d4dd">[3/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> ports and services</tspan></text>
+    <text x="700" y="296"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> 443/https tls1.3 vercel</tspan></text>
+    <text x="700" y="326"><tspan fill="#56d4dd">[5/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> web surface</tspan></text>
+    <text x="700" y="356"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> stack react, vercel</tspan></text>
+    <text x="700" y="386"><tspan fill="#56d4dd">[6/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> takeover, cloud, cves</tspan></text>
+    <text x="700" y="416"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#c8d4e3" xml:space="preserve"> 26 fingerprints, 0 dangling</tspan></text>
+    <text x="700" y="446"><tspan fill="#56d4dd">[7/7]</tspan><tspan fill="#8b9aae" xml:space="preserve"> scoring and reports</tspan></text>
+    <text x="700" y="476"><tspan fill="#3ddc97">[+]</tspan><tspan fill="#ffd43b" xml:space="preserve"> cvss 7.4</tspan><tspan fill="#8b9aae" xml:space="preserve"> grade C  json html pdf</tspan></text>
     <text x="700" y="506"><tspan fill="#3ddc97">$</tspan><tspan fill="#3ddc97" opacity="0.5"> _</tspan></text>
   </g>
 </svg>
