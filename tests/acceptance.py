@@ -3,12 +3,15 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from modules import cvss, cve, findings, net, probe, tlsaudit  # noqa: E402
+from modules import cvss, cve, findings, limiter, net, ports, probe, scope, tlsaudit  # noqa: E402
 
 RESULTS = []
 
@@ -122,6 +125,114 @@ def test_redirect_chain():
     check("every hop of a redirect chain is re-validated", hops_ok and stayed, f"{len(chain)} hops")
 
 
+def lab_count():
+    net.PINNER = net.Pinner(allow_private=True)
+    raw = net.http_request("127.0.0.1", 9080, False, "GET", "/lab/count", {"Host": "127.0.0.1"}, 4, 512)
+    body = raw.partition(b"\r\n\r\n")[2].strip()
+    return int(body or 0)
+
+
+def test_scope_file():
+    folder = Path(tempfile.mkdtemp())
+    path = folder / "scope.txt"
+    path.write_text("in-scope:\n  example.com\n  *.wild.test\nout-of-scope:\n  admin.wild.test\n", encoding="utf-8")
+    loaded = scope.load(path)
+    results = {
+        "apex": loaded.allows("example.com"),
+        "sub": loaded.allows("api.example.com"),
+        "wildcard": loaded.allows("a.wild.test"),
+        "wildcard_apex": not loaded.allows("wild.test"),
+        "out_wins": not loaded.allows("admin.wild.test"),
+        "outside": not loaded.allows("other.test"),
+    }
+    check("scope file: apex, subdomain, wildcard and out-of-scope precedence", all(results.values()), " ".join(f"{key}={value}" for key, value in results.items()))
+
+    accepted = []
+    for name, content in (("missing", None), ("empty", "# nothing\nin-scope:\n")):
+        candidate = folder / f"{name}.txt"
+        if content is not None:
+            candidate.write_text(content, encoding="utf-8")
+        try:
+            scope.load(candidate)
+            accepted.append(name)
+        except scope.ScopeError:
+            pass
+    check("scope file: a missing or empty file is refused", not accepted, ",".join(accepted) or "both refused")
+
+
+def test_scope_refusal():
+    folder = Path(tempfile.mkdtemp())
+    path = folder / "scope.txt"
+    path.write_text("in-scope:\n  example.com\nout-of-scope:\n", encoding="utf-8")
+    before = lab_count()
+    run = subprocess.run(
+        [sys.executable, str(ROOT / "smrecon.py"), "-t", "127.0.0.1", "--scope-file", str(path),
+         "--allow-private", "--output-dir", str(folder / "out")],
+        capture_output=True, text=True, timeout=120, cwd=str(ROOT),
+    )
+    after = lab_count()
+    output = (run.stdout + run.stderr).lower()
+    refused = run.returncode != 0 and "not in the authorized scope" in output
+    check("a host outside the scope file is refused with zero requests", refused and after == before, f"exit {run.returncode}, lab requests {before}->{after}")
+
+
+def test_rate_cap():
+    governor = limiter.Governor(8, 1, 0)
+    started = time.monotonic()
+    for _ in range(8):
+        with governor.slot("host.test"):
+            pass
+    elapsed = time.monotonic() - started
+    summary = governor.summary()
+    peak = summary["hosts"]["host.test"]["peak_concurrency"]
+    check("the global cap holds at 8 requests per second", elapsed >= 0.85 and summary["requests_issued"] == 8 and peak == 1, f"{elapsed:.2f}s, peak {peak}")
+
+    serial = limiter.Governor(0, 1, 0.05)
+
+    def worker():
+        with serial.slot("host.test"):
+            time.sleep(0.02)
+
+    workers = [threading.Thread(target=worker) for _ in range(6)]
+    started = time.monotonic()
+    for thread in workers:
+        thread.start()
+    for thread in workers:
+        thread.join()
+    elapsed = time.monotonic() - started
+    peak = serial.summary()["hosts"]["host.test"]["peak_concurrency"]
+    check("one request per host with the delay between them", peak == 1 and elapsed >= 0.25, f"{elapsed:.2f}s, peak {peak}")
+
+
+def test_rate_inside_port_scan():
+    limiter.configure(6, 1, 0)
+    net.PINNER = net.Pinner(allow_private=True)
+    started = time.monotonic()
+    ports.scan("127.0.0.1", [9080, 9081, 9082, 9083], 0.6, 8, "SMRecon-test")
+    elapsed = time.monotonic() - started
+    issued = limiter.GOVERNOR.summary()["requests_issued"]
+    limiter.configure()
+    check("the same cap holds inside the port scan", elapsed >= 0.45 and issued >= 4, f"{elapsed:.2f}s for {issued} requests at 6/s")
+
+
+def test_report_authorization():
+    reports = sorted((ROOT / "output").glob("*.json"))
+    if not reports:
+        check("the reports open with what was authorized and the rate used", False, "run a scan first")
+        return
+    data = json.loads(reports[-1].read_text(encoding="utf-8"))
+    first_key = next(iter(data), "")
+    auth = data.get("authorization") or {}
+    html_text = reports[-1].with_suffix(".html").read_text(encoding="utf-8")
+    ok = (
+        first_key == "authorization"
+        and bool((auth.get("scope") or {}).get("in_scope"))
+        and "Authorization and rate" in html_text
+        and "Out of scope" in html_text
+    )
+    check("the reports open with what was authorized and the rate used", ok, f"first key {first_key}, {len((auth.get('scope') or {}).get('in_scope', []))} in-scope")
+
+
 def test_report_parity():
     output = ROOT / "output"
     reports = sorted(output.glob("*.json"))
@@ -148,6 +259,7 @@ def test_report_parity():
 
 def main():
     print("SMRecon acceptance tests\n")
+    limiter.configure()
     test_cvss()
     test_cve()
     test_tls_rules()
@@ -156,6 +268,11 @@ def main():
     test_cpe_confirmation()
     test_mapped_and_proxy()
     test_redirect_chain()
+    test_scope_file()
+    test_scope_refusal()
+    test_rate_cap()
+    test_rate_inside_port_scan()
+    test_report_authorization()
     test_report_parity()
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     print(f"\n{passed}/{len(RESULTS)} passed")

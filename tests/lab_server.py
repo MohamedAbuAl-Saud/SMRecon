@@ -9,6 +9,15 @@ from pathlib import Path
 
 LAB_ROOT = Path(__file__).resolve().parent
 
+COUNTER = {"requests": 0, "lock": threading.Lock()}
+
+
+def counted():
+    with COUNTER["lock"]:
+        COUNTER["requests"] += 1
+        return COUNTER["requests"]
+
+
 PAGE = b"""<!doctype html><html><head><title>SMRecon Lab</title>
 <script src="/js/jquery-3.4.1.min.js"></script></head>
 <body><h1>Lab</h1><p>wp-content marker</p></body></html>"""
@@ -33,6 +42,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         origin = self.headers.get("Origin", "")
         path = self.path.split("?")[0]
+        if path == "/lab/count":
+            self._send(200, str(COUNTER["requests"]).encode(), content_type="text/plain")
+            return
+        if path == "/lab/reset":
+            with COUNTER["lock"]:
+                COUNTER["requests"] = 0
+            self._send(200, b"0", content_type="text/plain")
+            return
+        counted()
         if path == "/":
             query = self.path.split("?")[1] if "?" in self.path else ""
             for part in query.split("&"):
@@ -79,9 +97,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found")
 
     def do_OPTIONS(self):
+        counted()
         self._send(200, b"", {"Allow": "GET, POST, PUT, DELETE, TRACE"})
 
     def do_TRACE(self):
+        counted()
         self._send(200, f"TRACE {self.path} HTTP/1.1".encode())
 
 
