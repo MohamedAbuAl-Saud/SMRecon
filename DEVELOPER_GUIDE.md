@@ -67,7 +67,7 @@ SMRecon/
 | `MAX_BODY_BYTES` | أقصى حجم HTML بيقراه عشان يجيب العنوان والتقنيات | `200000` |
 | `MAX_REDIRECTS` | أقصى عدد تحويلات يتبعها | `5` |
 | `MAX_PROBE_HOSTS` | أقصى عدد hosts بيتفحص في مرحلة الـ HTTP | `25` |
-| `USER_AGENT` | الاسم اللي الأداة بتعرّف بيه نفسها في الطلبات | `SMRecon/1.0 (+authorized-testing)` |
+| `USER_AGENT` | الاسم اللي الأداة بتعرّف بيه نفسها في الطلبات | `SMRecon/2.2.0 (+authorized-testing)` |
 | `DNS_SERVERS` | سيرفرات DNS، مفصولة بفاصلة | `1.1.1.1,8.8.8.8` |
 | `PASSIVE_SOURCES` | مصادر الـ passive: `crt.sh`, `certspotter`, `hackertarget` | التلاتة |
 | `WORDLIST` | مسار قايمة الأسماء | `wordlists/subdomains.txt` |
@@ -183,3 +183,60 @@ python3 brand/render.py
 - `Document` هي طبقة الرسم: `rect` و `box` و `line` و `text`، و `serialize` بيبني الملف النهائي.
 - `Report` هي طبقة التنسيق: `header` و `risk_panel` و `facts` و `findings` و `table_section`، و `ensure` بتبدأ صفحة جديدة لما المساحة تخلص، و `finalize` بيكتب الفوتر وترقيم الصفحات بعد ما عدد الصفحات يبقى معروف.
 - لو عايز تضيف قسم جديد: اعمل دالة بترسم على `self.y` وبتنقص منه، و ناديها في `build` بالترتيب اللي تحبه.
+
+---
+
+## 11) قواعد v2.1: CVSS، CVE، TLS، والنطاق
+
+### CVSS 3.1 (`modules/cvss.py`)
+`score(vector)` بيطبّق معادلة الـ spec: ISS → Impact → Exploitability → Base، مع الـ Roundup (تقريب لأعلى لخانة عشرية واحدة). مفيش أي رقم مكتوب بالإيد في أي ملاحظة: كل ملاحظة بتديك **vector**، والـ score والـ rating بيتحسبوا منه.
+
+الـ CVSS **منفصل** عن تصنيف الأداة:
+- `cvss`, `cvss_vector`, `cvss_rating` = المعيار.
+- `severity` = تصنيف الأداة الداخلي (بيستخدم للترتيب والدرجة الكلية).
+- `confidence` = `confirmed` / `potential`.
+
+لو ملاحظة مالهاش vector منطقي، الحقول دي بتبقى `null` والتقرير بيكتب **not scored** — مش بيخترع رقم.
+
+### CVE / CPE (`modules/cve.py`)
+1. بنبني `cpe:2.3:a:*:<product>:<version>:*:*:*:*:*:*:*`.
+2. بنسأل الـ cache الأول (`data/cve-cache.json`).
+3. لو مش موجود، بنسأل NVD API 2.0 بمهلة قصيرة.
+4. بنفلتر بـ `versionStartIncluding` و `versionStartExcluding` و `versionEndIncluding` و `versionEndExcluding` من `configurations[].nodes[].cpeMatch[]`.
+5. أي نتيجة بتتكتب **Potential CVE match** بـ `confidence="potential"`، وبتتحط في قسم Potential في التقرير.
+
+لو NVD مش متاح: الاستعلام بيرجع `source="unavailable"`، والملاحظة بتتسجل في **Not Verified** بدل ما الأداة تفشل أو تعلّق.
+
+### تقييم TLS (`modules/tlsaudit.py` + `docs/TLS-GRADING.md`)
+- `configuration` = 6 قواعد، كل واحدة نقطة، والدرجة من A+ لـ F.
+- `certificate` = 3 قواعد، درجة منفصلة.
+- كل قاعدة ليها `result` و `points` وسبب، والتقرير بيعرضهم كلهم.
+- مفيش أي ادعاء إنها درجة SSL Labs.
+
+### النطاق (`modules/net.py`)
+- `Pinner.pin(host, addresses)` بيحول الاسم لعناوين ويتأكد إنها مش private/loopback/link-local/reserved/multicast (IPv4 و IPv6).
+- `Pinner.connect(host, port, timeout)` بيوصل بالعنوان المثبت بس، وبيرمي `ScopeViolation` لو الاسم بقى بيشاور على عنوان تاني.
+- `Pinner.verify()` بيتنادى مع كل اتصال، فـ DNS rebinding مبيشتغلش.
+- الـ redirects بتتحقق بـ `probe.redirect_allowed(host, target)`: أي اسم مختلف = توقف.
+- `ALLOW_PRIVATE_TARGETS=true` في `.env` بيفتح العناوين الخاصة للاب المحلي بس.
+
+### اختبارات القبول
+```bash
+python3 tests/lab_server.py 9080 &
+python3 tests/acceptance.py
+```
+عشر اختبارات: CVSS، CVE، قواعد TLS، DNS rebinding، العناوين الخاصة، redirect خارج النطاق، وتطابق النتايج بين JSON و HTML و PDF.
+
+---
+
+## 12) الواجهة التفاعلية (`modules/session.py`)
+
+`Session` بتاخد نفس `settings` dict اللي `settings_from(args, config)` بترجعه، فمفيش أي منطق مكرر:
+
+- `FIELDS` هي قايمة عناصر القايمة (رقم، مفتاح، اسم معروض). أي إعداد جديد يتضاف هنا وفي `values()` و`change()`.
+- `change(field)` بتعدّل `self.settings` بس، و`draw()` بترسم من نفس الـ dict، فاللي بيتغير في القايمة هو اللي بيروح للفحص.
+- `scan()` بتنادي `run_scan(self.settings, console)` من `smrecon` — نفس الدالة اللي الـ CLI بيستخدمها، فحماية النطاق والـ pinning بيتطبقوا زي ما هما.
+- `Ctrl+C` حوالين `run_scan` بيتمسك ويرجع للقايمة.
+- لو عرض الشاشة أقل من 60 عمود، `run()` بيطبع سطر بسيط بدل حروف البلوك.
+
+الـ help في القايمة (`12`) بيطبع `parser.format_help()` نفسه، فأي flag جديد بيظهر في المكانين أوتوماتيك.

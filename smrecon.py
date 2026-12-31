@@ -5,29 +5,89 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from modules import dnsclient, dnsenum, findings, ports, probe, report, scoring, takeover, tlsaudit, vulns, webscan
+from modules import dnsclient, dnsenum, findings, net, ports, probe, report, scoring, takeover, tlsaudit, vulns, webscan
 from modules.config import Config
 from modules.console import Console
 from modules.scope import ScopeError, check_scope
 
-VERSION = "2.0.0"
+VERSION = "2.2.0"
+
+DESCRIPTION = """SMRecon - authorized reconnaissance for a host you own.
+
+Every check runs inside the authorized scope. The target must appear in
+ALLOWED_TARGETS, DNS answers are pinned to approved addresses, private and
+loopback ranges are refused, and redirects cannot leave the host."""
+
+EPILOG = """examples:
+  python smrecon.py                       open the interactive menu
+  python smrecon.py -t example.com        top ports, subdomains, web, cloud
+  python smrecon.py -t example.com --full-ports
+  python smrecon.py -t example.com --port-range 1-1024
+  python smrecon.py -t example.com --no-web --no-cloud
+  python smrecon.py --help                this page
+  python smrecon.py --version
+
+authorized use:
+  Only scan hosts you own or have written permission to test. The scope guard
+  refuses anything outside ALLOWED_TARGETS and refuses private addresses
+  unless ALLOW_PRIVATE_TARGETS is set for a local lab."""
 
 
-def parse_args(argv):
+def build_parser():
     parser = argparse.ArgumentParser(
         prog="smrecon",
-        description="SMRecon - authorized reconnaissance for a host you own.",
+        description=DESCRIPTION,
+        epilog=EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=False,
     )
-    parser.add_argument("-t", "--target", help="host to test, for example example.com")
-    parser.add_argument("--full-ports", action="store_true", help="sweep all 65535 TCP ports instead of the top set")
-    parser.add_argument("--port-range", help="custom range such as 1-1024 or 80,443,8000-8100")
-    parser.add_argument("--no-ports", action="store_true", help="skip the TCP port scan")
-    parser.add_argument("--no-subdomains", action="store_true", help="skip subdomain enumeration")
-    parser.add_argument("--no-web", action="store_true", help="skip the web surface checks")
-    parser.add_argument("--no-cloud", action="store_true", help="skip the bucket checks")
-    parser.add_argument("--output-dir", help="where to write the reports")
-    parser.add_argument("--color", choices=["auto", "always", "never"], default="auto")
-    return parser.parse_args(argv)
+    general = parser.add_argument_group("general")
+    general.add_argument("-h", "--help", action="help", help="show this help and exit")
+    general.add_argument("--version", action="version", version=f"SMRecon {VERSION}", help="print the version and exit")
+
+    target = parser.add_argument_group("target and scope")
+    target.add_argument("-t", "--target", metavar="HOST", help="host to assess, for example example.com (default: TARGET in .env)")
+    target.add_argument("--allow-private", action="store_true", help="allow private and loopback addresses, for a local lab only (default: off)")
+
+    scan = parser.add_argument_group("scan options")
+    scan.add_argument("--full-ports", action="store_true", help="sweep all 65535 TCP ports (default: top ports)")
+    scan.add_argument("--port-range", metavar="SPEC", help="custom ports, for example 1-1024 or 80,443,8000-8100")
+    scan.add_argument("--no-ports", action="store_true", help="skip the TCP port scan")
+    scan.add_argument("--no-subdomains", action="store_true", help="skip certificate transparency, wordlist and permutations")
+    scan.add_argument("--no-web", action="store_true", help="skip headers, cookies, methods, paths, CORS and redirect checks")
+    scan.add_argument("--no-cloud", action="store_true", help="skip the S3 bucket checks")
+    scan.add_argument("--threads", type=int, metavar="N", help="parallel workers for DNS and probes (default: THREADS in .env, 12)")
+    scan.add_argument("--timeout", type=float, metavar="SECONDS", help="per request timeout (default: TIMEOUT in .env, 6)")
+
+    output = parser.add_argument_group("output")
+    output.add_argument("--output-dir", metavar="PATH", help="where the JSON, HTML and PDF reports are written (default: OUTPUT_DIR in .env, output)")
+    output.add_argument("--color", choices=["auto", "always", "never"], default="auto", help="colour mode (default: auto, off when piped)")
+
+    config = parser.add_argument_group("configuration")
+    config.add_argument("--dns", metavar="SERVERS", help="comma separated resolvers (default: DNS_SERVERS in .env, 1.1.1.1,8.8.8.8)")
+    return parser
+
+
+def settings_from(args, config):
+    target = args.target or config.get("TARGET", "")
+    allow_private = args.allow_private or str(config.get("ALLOW_PRIVATE_TARGETS", "false")).lower() in ("1", "true", "yes")
+    settings = {
+        "target": target,
+        "allowed": config.get_list("ALLOWED_TARGETS", target),
+        "allow_private": allow_private,
+        "no_ports": args.no_ports,
+        "no_subdomains": args.no_subdomains,
+        "no_web": args.no_web,
+        "no_cloud": args.no_cloud,
+        "full_ports": args.full_ports,
+        "port_range": args.port_range or "",
+        "threads": args.threads if args.threads is not None else config.get_int("THREADS", 12),
+        "timeout": args.timeout if args.timeout is not None else config.get_float("TIMEOUT", 6.0),
+        "dns": args.dns or config.get("DNS_SERVERS", "1.1.1.1,8.8.8.8"),
+        "output_dir": args.output_dir or config.get("OUTPUT_DIR", "output"),
+        "color": args.color,
+    }
+    return settings
 
 
 def expand_ports(spec):
@@ -45,59 +105,53 @@ def expand_ports(spec):
     return sorted({port for port in result if 0 < port < 65536})
 
 
-def main(argv=None):
-    args = parse_args(argv)
+def run_scan(settings, console):
     config = Config()
-    console = Console(args.color)
-
-    target = args.target or config.get("TARGET", "")
-    if not target:
-        console.fail("no target given, pass -t or set TARGET in .env")
-        return 2
-
-    allowed = config.get_list("ALLOWED_TARGETS", target)
-    try:
-        host = check_scope(target, allowed)
-    except ScopeError as error:
-        console.fail(str(error))
-        return 2
-
-    servers = config.get_list("DNS_SERVERS", "1.1.1.1,8.8.8.8")
-    timeout = config.get_float("TIMEOUT", 6.0)
-    threads = config.get_int("THREADS", 12)
+    host = settings["target"]
+    allowed = settings["allowed"]
+    timeout = settings["timeout"]
+    threads = settings["threads"]
     user_agent = config.get("USER_AGENT", f"SMRecon/{VERSION}")
     max_body = config.get_int("MAX_BODY_BYTES", 200000)
     max_redirects = config.get_int("MAX_REDIRECTS", 5)
-    output_dir = Path(args.output_dir) if args.output_dir else Path(config.get("OUTPUT_DIR", "output"))
+    output_dir = Path(settings["output_dir"])
     port_timeout = config.get_float("PORT_TIMEOUT", 1.5)
     max_probe_hosts = config.get_int("MAX_PROBE_HOSTS", 25)
     tcp_threads = config.get_int("TCP_THREADS", 200)
     tcp_rate = config.get_float("TCP_RATE", 0)
     full_timeout = config.get_float("FULL_SWEEP_TIMEOUT", 0.7)
-    web_rate = config.get_float("WEB_RATE", 20)
+    web_rate = config.get_float("WEB_RATE", 5)
     udp_ports = [int(item) for item in config.get_list("UDP_PORTS", "53,123,1900") if item.isdigit()]
     perm_words = config.get_list("SUBDOMAIN_WORDS", "dev,staging,api,app,test,beta,admin,portal,cdn,static")
 
-    if args.port_range:
-        port_list = expand_ports(args.port_range)
-        profile = f"range {args.port_range}"
-    elif args.full_ports:
+    net.PINNER = net.Pinner(allow_private=settings["allow_private"])
+    proxy_names = net.proxy_variables()
+    servers = [item.strip() for item in settings["dns"].split(",") if item.strip()]
+
+    if settings["port_range"]:
+        port_list = expand_ports(settings["port_range"])
+        profile = f'range {settings["port_range"]}'
+    elif settings["full_ports"]:
         port_list = list(range(1, 65536))
         profile = "full 65535"
     else:
         port_list = sorted(set(ports.TOP_PORTS + [int(item) for item in config.get_list("PORTS", "") if item.isdigit()]))
         profile = f"top {len(port_list)}"
 
+    try:
+        host = check_scope(host, allowed)
+    except ScopeError as error:
+        console.fail(str(error))
+        return None
+
     collector = findings.Collector()
     started = datetime.now()
-    console.splash(
-        VERSION,
-        "authorized reconnaissance",
-        ["Mohamed Abualsaud SM", "MIT license", "python 3.8+"],
-    )
+    console.splash(VERSION, "authorized reconnaissance", ["Mohamed Abualsaud SM", "MIT license", "python 3.8+"])
     console.info(f"target: {host}")
     console.info(f"scope: {', '.join(allowed)}")
     console.info(f"threads {threads} - timeout {timeout}s - dns {', '.join(servers)}")
+    if proxy_names:
+        console.warn(f"proxy variables present ({', '.join(proxy_names)}) and ignored: every connection goes to the pinned address")
 
     steps = 7
     result = {
@@ -122,10 +176,18 @@ def main(argv=None):
         "buckets": [],
         "takeover": {"checked": [], "findings": []},
         "findings": [],
+        "limits": [],
         "risk": {},
     }
 
-    console.step(1, steps, "DNS records and zone transfer")
+    console.step(1, steps, "Scope pin and DNS records")
+    try:
+        pinned = net.PINNER.resolve(host)
+        console.ok(f"pinned {host} -> {', '.join(pinned)}")
+    except net.ScopeViolation as error:
+        console.fail(str(error))
+        return 2
+    result["scope"] = {"pinned": net.PINNER.pinned.get(host, []), "events": net.PINNER.events, "allow_private": settings["allow_private"]}
     result["dns"] = dnsenum.records(host, servers, timeout)
     for record_type, values in result["dns"].items():
         console.ok(f"{record_type}: {', '.join(values) if values else 'none'}")
@@ -144,14 +206,13 @@ def main(argv=None):
             "Any host on the internet can copy the whole zone, which lists every name you own",
             f"AXFR {host} @ {zone['answered_by']} -> {len(zone['records'])} records",
             "Restrict AXFR to the secondary nameservers by IP.",
-            cvss=5.3,
         )
     else:
         outcome = zone["attempts"][0]["outcome"] if zone["attempts"] else "no nameserver found"
         console.ok(f"zone transfer refused ({outcome})")
 
     names = []
-    if not args.no_subdomains:
+    if not settings["no_subdomains"]:
         console.step(2, steps, "Subdomain enumeration")
         wildcard = dnsenum.wildcard(host, servers, timeout)
         result["subdomains"]["wildcard"] = wildcard
@@ -165,7 +226,6 @@ def main(argv=None):
                 "The platform answers for any name under this host, so brute force proves nothing; certificate transparency names stay the only real signal",
                 f'{wildcard["name"]} -> {", ".join(wildcard["addresses"])}',
                 "Keep the wildcard only if the platform needs it, and watch certificate issuance for names you did not create.",
-                cvss=0.0,
             )
         sources = config.get_list("PASSIVE_SOURCES", "crt.sh,certspotter,hackertarget")
         harvest = dnsenum.harvest(host, sources, timeout, user_agent, console)
@@ -207,7 +267,7 @@ def main(argv=None):
         console.step(2, steps, "Subdomain enumeration (skipped)")
 
     console.step(3, steps, "Ports and services")
-    if args.no_ports:
+    if settings["no_ports"]:
         console.info("skipped")
     else:
         scan_timeout = full_timeout if len(port_list) > 2000 else port_timeout
@@ -290,7 +350,6 @@ def main(argv=None):
             "TLS 1.0 and 1.1 are deprecated and allow downgrade attacks",
             "accepted: " + ", ".join(label for label in ("TLSv1.0", "TLSv1.1") if tls["protocols"].get(label)),
             "Set the minimum TLS version to 1.2.",
-            cvss=5.9,
         )
     if tls.get("weak_ciphers"):
         collector.add(
@@ -300,7 +359,6 @@ def main(argv=None):
             "Legacy ciphers such as 3DES or RC4 can be broken with enough traffic",
             "accepted: " + ", ".join(tls["weak_ciphers"]),
             "Remove RC4, 3DES, NULL and EXPORT suites from the server configuration.",
-            cvss=5.9,
         )
     certificate = tls.get("certificate") or {}
     if tls.get("enabled") is not False and not certificate.get("valid"):
@@ -311,7 +369,6 @@ def main(argv=None):
             "The certificate chain or the hostname did not pass validation, so every visitor sees a warning",
             (certificate.get("error") or "validation failed")[:200],
             "Install a certificate that covers this exact hostname and serves the full chain.",
-            cvss=7.5,
         )
     elif tls.get("days_left") is not None and tls["days_left"] < 30:
         collector.add(
@@ -321,7 +378,6 @@ def main(argv=None):
             "The certificate expires in less than a month and nothing renews it visibly",
             f"notAfter {certificate.get('not_after')} ({tls['days_left']} days)",
             "Renew the certificate and confirm automatic renewal.",
-            cvss=4.0,
         )
     if tls.get("hostname_matched") is False:
         collector.add(
@@ -331,11 +387,10 @@ def main(argv=None):
             "The certificate is valid but issued for different names",
             "sans: " + ", ".join(certificate.get("sans", [])[:6]),
             "Issue a certificate that lists this hostname.",
-            cvss=6.5,
         )
 
     console.step(5, steps, "Web surface")
-    if args.no_web:
+    if settings["no_web"]:
         console.info("skipped")
     else:
         result["web"] = webscan.analyze(host, options, collector, console)
@@ -356,10 +411,10 @@ def main(argv=None):
     collector.extend(result["takeover"]["findings"])
     if not result["takeover"]["findings"]:
         console.ok("no dangling CNAME found")
-    if not args.no_cloud and not host.replace(".", "").isdigit():
+    if not settings["no_cloud"] and not host.replace(".", "").isdigit():
         result["buckets"] = vulns.check_buckets(host, timeout, user_agent, collector, console)
         console.ok(f'{len(result["buckets"])} bucket name(s) checked')
-    elif not args.no_cloud:
+    elif not settings["no_cloud"]:
         console.note("bucket checks skipped: the target is an address, not a name")
     vulns.check_services(host, result["ports"], collector)
     hints = vulns.check_versions(host, result["ports"], collector)
@@ -369,6 +424,25 @@ def main(argv=None):
         console.ok("no version matched the CVE hint table")
 
     console.step(7, steps, "Scoring and reports")
+    limits = list(collector.limits)
+    if not result["ports_tested"]:
+        limits.append("TCP port scan was skipped, so exposed services were not checked.")
+    if result.get("tls", {}).get("enabled") is False:
+        limits.append("The host did not serve TLS, so no protocol, cipher or certificate checks ran.")
+    if result.get("web", {}).get("challenged"):
+        limits.append("The edge answered with a bot challenge, so header, cookie and path checks did not reach the application.")
+    if result["subdomains"].get("brute", {}).get("skipped"):
+        limits.append("Subdomain brute force was skipped because the name has wildcard DNS; only certificate transparency names are trustworthy here.")
+    if not settings["no_cloud"] and host.replace(".", "").isdigit():
+        limits.append("Bucket checks need a name target, so they were skipped for this address.")
+    if not result.get("udp_ports"):
+        limits.append("No UDP port answered, which can also mean the network filters UDP rather than that the port is closed.")
+    if proxy_names:
+        limits.append(
+            "Proxy environment variables were present and ignored: SMRecon opens raw sockets to the pinned address, so no HTTP library can route around it."
+        )
+    limits.append("Findings describe reachable behaviour at scan time; nothing was exploited and no authenticated area was tested.")
+    result["limits"] = limits
     result["findings"] = scoring.merge(collector.as_list())
     result["risk"] = scoring.summarize(result["findings"])
     counts = result["risk"]["counts"]
@@ -380,6 +454,7 @@ def main(argv=None):
     result["finished_at"] = finished.isoformat(timespec="seconds")
     result["duration"] = round((finished - started).total_seconds(), 1)
     paths = report.write(result, output_dir, console)
+    result["reports"] = paths
 
     console.write()
     console.write(console.paint("-" * console.width, "cyan"))
@@ -388,6 +463,25 @@ def main(argv=None):
     console.write(f'  html {paths["html"]}')
     console.write(f'  pdf  {paths["pdf"]}')
     console.write(console.paint("-" * console.width, "cyan"))
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    parser = build_parser()
+    config = Config()
+    if not argv:
+        from modules.session import Session
+
+        settings = settings_from(parser.parse_args([]), config)
+        return Session(settings, parser, VERSION).run()
+    args = parser.parse_args(argv)
+    settings = settings_from(args, config)
+    if not settings["target"]:
+        parser.print_help()
+        return 2
+    console = Console(args.color)
+    result = run_scan(settings, console)
+    if result is None:
+        return 2
     return 0
 
 

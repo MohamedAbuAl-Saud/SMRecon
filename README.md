@@ -14,13 +14,13 @@
 
 ## السكرين شوتس من تشغيل حقيقي
 
-الأداة اتجربت على موقعي الشخصي `mohamed-abualsaud.vercel.app`، ودي النتيجة الحقيقية:
+كل الدليل هنا من **هدف اختبار محلي** (`tests/lab_server.py`) فيه ثغرات مزروعة عن قصد — مش من موقع حقيقي على الإنترنت. ده مقصود: الأداة بتثبت نفسها على هدف معروف محتواه، مش على نظام حد تاني.
 
 **1) الترمينال:**
 
 ![SMRecon terminal run](assets/terminal.png)
 
-**2) تقرير الـ HTML — الملخص والملاحظات:**
+**2) تقرير الـ HTML — الملخص والملاحظات (نفس تشغيل الاب):**
 
 ![SMRecon report overview](assets/report-overview.png)
 
@@ -32,7 +32,15 @@
 
 ![SMRecon lab run](assets/terminal-lab.png)
 
-**5) تقرير الـ PDF (أول صفحة) — بيتولد في نفس التشغيل:**
+**5) قسم Assessment Confidence & Limitations في التقرير:**
+
+![Assessment Confidence and Limitations](assets/report-confidence.png)
+
+**6) اختبارات القبول — 15/15:**
+
+![Acceptance tests](assets/acceptance.png)
+
+**7) تقرير الـ PDF (أول صفحة) — بيتولد في نفس التشغيل:**
 
 ![SMRecon PDF report](assets/report-pdf.png)
 
@@ -67,18 +75,46 @@
 
 ---
 
-## التشغيل
+## التشغيل التفاعلي (من غير أي أوامر)
+
+```bash
+python smrecon.py
+```
+
+من غير أي flag الأداة بتفتح **قائمة تفاعلية** فيها كل الإعدادات، وبتغيّر أي حاجة برقم، وبعد كل تغيير القايمة بتترسم تاني بالإعداد الجديد، وفي الآخر تختار **11** يشتغل الفحص ويرجعك للقايمة بنتايج ومسارات التقرير.
+
+![Interactive menu](assets/menu.png)
+
+بعد ما تغيّر إعدادات:
+
+![Settings changed](assets/menu-settings.png)
+
+- **0** يخرج، و **12** يطبع نفس شرح `--help`.
+- **Ctrl+C** وقت الفحص بيلغي ويرجعك للقايمة.
+- بيشتغل بـ `input()` عادي، فمفيش curses ولا مكتبات — يشتغل من كيبورد الموبايل في Termux، وعلى شاشة ضيقة بيستبدل حروف البلوك بسطر بسيط.
+- كل اللي بيتعمل من القايمة بيمشي على **نفس الكود** بتاع الـ flags: نفس حماية النطاق، نفس الـ IP pinning، ونفس قواعد v2.1. مفيش أي طريق مختصر.
+
+## الـ help
+
+![Help output](assets/help.png)
+
+`--help` مقسّم لأقسام (target and scope / scan options / output / configuration / examples / authorized use)، وكل flag مكتوب معاه معناه والقيمة الافتراضية والقيم المقبولة. و`--version` بيطبع النسخة.
+
+## التشغيل بالأوامر
 
 ```bash
 git clone https://github.com/MohamedAbuAl-Saud/SMRecon.git
 cd SMRecon
-python smrecon.py
+cp .env.example .env
+python smrecon.py -t example.com
 ```
+
+`cp .env.example .env` بيعمل نسخة من الإعدادات الافتراضية، وبعدها تعدّل فيها اللي تحبه. ملف `.env` مش مرفوع على الريبو، فمن غيره الأداة بتشتغل بالإعدادات الافتراضية اللي في الكود.
 
 من غير أي تثبيت. لو عايز تحدد التارجت من سطر الأوامر:
 
 ```bash
-python smrecon.py -t mohamed-abualsaud.vercel.app
+python smrecon.py -t example.com
 ```
 
 | Flag | بيعمل إيه |
@@ -108,6 +144,32 @@ python smrecon.py -t example.com --full-ports
 كل حاجة ممكن تتغير في `.env` — التارجت، عدد الـ threads، الـ timeouts، سيرفرات الـ DNS، البورتات، مصادر الـ passive، والـ wordlist. الشرح بالتفصيل لكل متغير في **[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)**.
 
 ---
+
+## الثقة والحدود
+
+كل ملاحظة في التقرير ليها **درجة ثقة**، ودي اللي بتمنع إن كل مؤشر يتحول لثغرة مؤكدة:
+
+| الثقة | معناها |
+| --- | --- |
+| **Confirmed** | اتأكدنا منها بدليل خام من السيرفر نفسه |
+| **Potential** | تطابق محتمل (زي CVE من NVD على نسخة) ومحتاج تحقق |
+| **Informational** | ملاحظة مفيدة بس مش خطر، وملهاش CVSS |
+| **Not Verified** | حاجة ما اتنفحصتش أو مصدرها كان مش متاح، وده مكتوب في التقرير |
+
+وفي قسم كامل اسمه **Assessment Confidence & Limitations** بيفصل الأربع خانات ويقول حدود الفحص: إيه اللي ما اتغطاش، وإيه اللي الشبكة منعته، وإن مفيش استغلال ولا دخول على أي منطقة محمية.
+
+## CVSS و CVE
+
+- كل ملاحظة ليها **CVSS 3.1 vector** حقيقي، والـ score بيتحسب من الـ vector بقواعد الـ spec (مش رقم مكتوب بالإيد).
+- الـ CVSS **منفصل** عن تصنيف الأداة الداخلي، والملاحظات اللي مينفعش تتقييم بتتكتب **not scored**.
+- تطابق الـ CVE بيتم بـ **CPE** واستعلام **NVD** مع احترام نطاقات النسخ، والنتيجة بتتكتب **Potential CVE match** — مش ثغرة مؤكدة.
+- لو NVD مش متاح، الأداة بتكمل بالـ cache المحلي وبتسجل ده في **Not Verified**.
+
+## حماية النطاق
+
+- **IP pinning:** الاسم بيتحول لعناوين مرة واحدة، وكل اتصال بيتأكد إنه رايح لنفس العنوان.
+- العناوين الخاصة والـ loopback والـ link-local محظورة افتراضيًا (IPv4 و IPv6).
+- أي redirect لاسم تاني بيترفض، و`ALLOWED_TARGETS` مش ممكن تتخطى برد DNS.
 
 ## الدقة قبل الكمية
 
