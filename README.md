@@ -36,7 +36,7 @@
 
 **5) اختبارات القبول — 15/15:**
 
-![Acceptance tests](assets/acceptance.png)
+![Acceptance tests](assets/acceptance-v230.png)
 
 **6) تقرير الـ PDF (أول صفحة) — بيتولد في نفس التشغيل:**
 
